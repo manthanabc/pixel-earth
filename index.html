@@ -1,0 +1,672 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600&display=swap" rel="stylesheet">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+        }
+
+        html, body {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: 'Outfit', sans-serif;
+        }
+
+        #renderCanvas {
+            width: 100%;
+            height: 100%;
+            touch-action: none;
+            outline: none;
+        }
+
+        #loadingScreen {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 1000;
+            transition: opacity 0.8s ease-out;
+        }
+
+        #loadingScreen.hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        .loading-text {
+            color: #f8fafc;
+            font-size: 32px;
+            font-weight: 300;
+            margin-bottom: 24px;
+            letter-spacing: 4px;
+            text-transform: uppercase;
+            text-shadow: 0 2px 10px rgba(0,0,0,0.3);
+        }
+
+        .loading-bar {
+            width: 320px;
+            height: 6px;
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 3px;
+            overflow: hidden;
+            box-shadow: inset 0 1px 2px rgba(0,0,0,0.2);
+        }
+
+        .loading-progress {
+            width: 0%;
+            height: 100%;
+            background: linear-gradient(90deg, #38bdf8 0%, #818cf8 100%);
+            transition: width 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            box-shadow: 0 0 10px rgba(56, 189, 248, 0.5);
+        }
+
+        #crosshair {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 6px;
+            height: 6px;
+            background: rgba(255, 255, 255, 0.9);
+            border-radius: 50%;
+            pointer-events: none;
+            z-index: 100;
+            box-shadow: 0 0 4px rgba(0,0,0,0.4);
+            transition: transform 0.1s ease;
+        }
+
+        #ui {
+            position: fixed;
+            top: 24px;
+            left: 24px;
+            color: rgba(255, 255, 255, 0.9);
+            font-size: 14px;
+            pointer-events: none;
+            z-index: 100;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .ui-panel {
+            background: rgba(15, 23, 42, 0.6);
+            padding: 16px 20px;
+            border-radius: 12px;
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            transition: transform 0.2s ease;
+        }
+        
+        .ui-panel:hover {
+            background: rgba(15, 23, 42, 0.7);
+        }
+
+        .stat-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 4px;
+            font-family: 'monospace', sans-serif; /* For stable numbers */
+            font-size: 13px;
+        }
+        
+        .stat-row:last-child {
+            margin-bottom: 0;
+        }
+
+        .stat-label {
+            color: #94a3b8;
+            font-weight: 500;
+            width: 70px;
+        }
+
+        .stat-value {
+            color: #e2e8f0;
+            font-weight: 600;
+        }
+
+        #hotbar {
+            position: fixed;
+            bottom: 32px;
+            left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            gap: 8px;
+            padding: 8px;
+            background: rgba(15, 23, 42, 0.6);
+            border-radius: 16px;
+            z-index: 100;
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.3);
+            transition: bottom 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        .hotbar-slot {
+            width: 56px;
+            height: 56px;
+            background: rgba(255, 255, 255, 0.03);
+            border: 2px solid rgba(255, 255, 255, 0.1);
+            border-radius: 10px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            cursor: pointer;
+            transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+            position: relative;
+        }
+
+        .hotbar-slot:hover {
+            background: rgba(255, 255, 255, 0.08);
+            transform: translateY(-2px);
+        }
+
+        .hotbar-slot.selected {
+            border-color: #38bdf8;
+            background: rgba(56, 189, 248, 0.1);
+            box-shadow: 0 0 12px rgba(56, 189, 248, 0.3);
+            transform: translateY(-4px);
+        }
+        
+        .hotbar-slot .slot-number {
+            position: absolute;
+            top: 2px;
+            left: 4px;
+            font-size: 10px;
+            color: rgba(255,255,255,0.5);
+            font-weight: 600;
+        }
+
+        .hotbar-slot canvas {
+            width: 32px;
+            height: 32px;
+            image-rendering: pixelated;
+            filter: drop-shadow(0 4px 4px rgba(0,0,0,0.25));
+            transition: transform 0.2s ease;
+        }
+        
+        .hotbar-slot.selected canvas {
+            transform: scale(1.1);
+        }
+
+        #instructions {
+            position: fixed;
+            top: 24px;
+            right: 24px;
+            color: #f1f5f9;
+            font-size: 13px;
+            pointer-events: none;
+            z-index: 100;
+        }
+
+        .instruction-panel {
+            background: rgba(15, 23, 42, 0.6);
+            padding: 20px;
+            border-radius: 12px;
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+        }
+
+        .instruction-panel h3 {
+            margin-bottom: 12px;
+            font-size: 14px;
+            font-weight: 600;
+            color: #38bdf8;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        .instruction-panel p {
+            margin: 8px 0;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            opacity: 0.9;
+        }
+
+        kbd {
+            background: rgba(255, 255, 255, 0.1);
+            padding: 4px 8px;
+            border-radius: 6px;
+            font-family: 'Outfit', sans-serif;
+            font-size: 11px;
+            font-weight: 600;
+            border: 1px solid rgba(255,255,255,0.1);
+            min-width: 24px;
+            text-align: center;
+            box-shadow: 0 2px 0 rgba(0,0,0,0.2);
+        }
+        /* Pause Menu Styles */
+        #pauseMenu {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(15, 23, 42, 0.85);
+            backdrop-filter: blur(8px);
+            z-index: 2000;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            opacity: 1;
+            transition: opacity 0.2s ease;
+        }
+
+        #pauseMenu.hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        .menu-container {
+            width: 500px;
+            background: rgba(30, 41, 59, 0.9);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 16px;
+            padding: 32px;
+            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+            display: flex;
+            flex-direction: column;
+            gap: 24px;
+        }
+
+        .menu-container h2 {
+            color: #f8fafc;
+            text-align: center;
+            font-weight: 300;
+            letter-spacing: 4px;
+            margin-bottom: 8px;
+        }
+
+        .menu-tabs {
+            display: flex;
+            gap: 12px;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+            padding-bottom: 16px;
+        }
+
+        .tab-btn {
+            background: transparent;
+            border: none;
+            color: #94a3b8;
+            font-family: 'Outfit', sans-serif;
+            font-size: 16px;
+            font-weight: 500;
+            cursor: pointer;
+            padding: 8px 16px;
+            border-radius: 8px;
+            transition: all 0.2s;
+        }
+
+        .tab-btn:hover {
+            color: #f1f5f9;
+            background: rgba(255, 255, 255, 0.05);
+        }
+
+        .tab-btn.active {
+            color: #38bdf8;
+            background: rgba(56, 189, 248, 0.1);
+        }
+
+        .menu-content {
+            display: none;
+            flex-direction: column;
+            gap: 16px;
+            min-height: 300px;
+        }
+
+        .menu-content.active {
+            display: flex;
+        }
+
+        .setting-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 8px 0;
+        }
+
+        .setting-row label {
+            color: #e2e8f0;
+            font-size: 14px;
+        }
+
+        .setting-control {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .setting-control span {
+            color: #94a3b8;
+            font-size: 14px;
+            min-width: 24px;
+            text-align: right;
+        }
+
+        /* Toggle Switch */
+        .toggle-switch {
+            position: relative;
+            display: inline-block;
+            width: 44px;
+            height: 24px;
+        }
+
+        .toggle-switch input {
+            opacity: 0;
+            width: 0;
+            height: 0;
+        }
+
+        .slider {
+            position: absolute;
+            cursor: pointer;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background-color: #334155;
+            transition: .4s;
+            border-radius: 24px;
+        }
+
+        .slider:before {
+            position: absolute;
+            content: "";
+            height: 18px;
+            width: 18px;
+            left: 3px;
+            bottom: 3px;
+            background-color: white;
+            transition: .4s;
+            border-radius: 50%;
+        }
+
+        input:checked + .slider {
+            background-color: #38bdf8;
+        }
+
+        input:checked + .slider:before {
+            transform: translateX(20px);
+        }
+
+        /* Range Slider */
+        input[type=range] {
+            -webkit-appearance: none;
+            width: 120px;
+            height: 4px;
+            background: #334155;
+            border-radius: 2px;
+            outline: none;
+        }
+
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 16px;
+            height: 16px;
+            background: #f8fafc;
+            border-radius: 50%;
+            cursor: pointer;
+            transition: transform 0.1s;
+        }
+
+        input[type=range]::-webkit-slider-thumb:hover {
+            transform: scale(1.2);
+        }
+
+        /* Select */
+        select {
+            background: #334155;
+            color: #f8fafc;
+            border: none;
+            padding: 6px 12px;
+            border-radius: 6px;
+            font-family: 'Outfit', sans-serif;
+            font-size: 13px;
+            outline: none;
+            cursor: pointer;
+        }
+
+        .btn-primary {
+            width: 100%;
+            background: linear-gradient(135deg, #38bdf8 0%, #818cf8 100%);
+            border: none;
+            padding: 12px;
+            border-radius: 8px;
+            color: white;
+            font-family: 'Outfit', sans-serif;
+            font-weight: 600;
+            font-size: 14px;
+            letter-spacing: 1px;
+            cursor: pointer;
+            transition: transform 0.1s, box-shadow 0.2s;
+        }
+
+        .btn-primary:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 4px 12px rgba(56, 189, 248, 0.4);
+        }
+
+        .btn-primary:active {
+            transform: translateY(0);
+        }
+
+        .controls-list {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 8px;
+        }
+
+        .control-item {
+            display: flex;
+            justify-content: space-between;
+            padding: 12px;
+            background: rgba(255, 255, 255, 0.03);
+            border-radius: 8px;
+            color: #cbd5e1;
+            font-size: 14px;
+        }
+
+        .control-item .keys {
+            color: #38bdf8;
+            font-weight: 600;
+            letter-spacing: 1px;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="renderCanvas"></canvas>
+
+    <div id="loadingScreen">
+        <div class="loading-text">GENERATING WORLD</div>
+        <div class="loading-bar">
+            <div class="loading-progress" id="loadingProgress"></div>
+        </div>
+    </div>
+
+    <div id="pauseMenu" class="hidden">
+        <div class="menu-container">
+            <h2>PAUSED</h2>
+            
+            <div class="menu-tabs">
+                <button class="tab-btn active" data-tab="graphics">Graphics</button>
+                <button class="tab-btn" data-tab="controls">Controls</button>
+            </div>
+
+            <div class="menu-content active" id="tab-graphics">
+                <div class="setting-row">
+                    <label>Render Distance</label>
+                    <div class="setting-control">
+                        <input type="range" id="opt-renderDist" min="4" max="32" step="2" value="20">
+                        <span id="val-renderDist">20</span>
+                    </div>
+                </div>
+                
+                <div class="setting-row">
+                    <label>Shadows</label>
+                    <div class="setting-control">
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="opt-shadows" checked>
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="setting-row">
+                    <label>Bloom</label>
+                    <div class="setting-control">
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="opt-bloom" checked>
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="setting-row">
+                    <label>Ambient Occlusion (SSAO)</label>
+                    <div class="setting-control">
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="opt-ssao" checked>
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="setting-row">
+                    <label>God Rays</label>
+                    <div class="setting-control">
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="opt-godrays" checked>
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="setting-row">
+                    <label>Weather</label>
+                    <div class="setting-control">
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="opt-weather" checked>
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="setting-row">
+                    <label>Particles</label>
+                    <div class="setting-control">
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="opt-particles" checked>
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="setting-row">
+                    <label>Texture Quality</label>
+                    <div class="setting-control">
+                        <select id="opt-texQuality">
+                            <option value="flat">Flat (Plain Color)</option>
+                            <option value="low" selected>Low (32px)</option>
+                            <option value="medium">Medium (128px)</option>
+                            <option value="high">High (512px)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="setting-row">
+                    <label>Fancy Leaves (Transparent)</label>
+                    <div class="setting-control">
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="opt-fancyLeaves" checked>
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="setting-row">
+                    <label>Resolution Scale</label>
+                    <div class="setting-control">
+                        <select id="opt-resolution">
+                            <option value="0.5">Low (0.5x)</option>
+                            <option value="0.75">Medium (0.75x)</option>
+                            <option value="1.0" selected>Native (1.0x)</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+
+            <div class="menu-content" id="tab-controls">
+                <div class="controls-list">
+                    <div class="control-item"><span>Move</span> <span class="keys">WASD</span></div>
+                    <div class="control-item"><span>Jump</span> <span class="keys">SPACE</span></div>
+                    <div class="control-item"><span>Sprint</span> <span class="keys">SHIFT</span></div>
+                    <div class="control-item"><span>Fly Mode</span> <span class="keys">F</span></div>
+                    <div class="control-item"><span>Break Block</span> <span class="keys">L-CLICK</span></div>
+                    <div class="control-item"><span>Place Block</span> <span class="keys">R-CLICK</span></div>
+                </div>
+            </div>
+
+            <div class="menu-footer">
+                <button id="btn-resume" class="btn-primary">RESUME GAME</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="crosshair"></div>
+
+    <div id="ui">
+        <div class="ui-panel">
+            <div class="stat-row">
+                <span class="stat-label">FPS</span>
+                <span id="fps" class="stat-value">0</span>
+            </div>
+            <div class="stat-row">
+                <span class="stat-label">POS</span>
+                <span id="position" class="stat-value">0, 0, 0</span>
+            </div>
+            <div class="stat-row">
+                <span class="stat-label">CHUNKS</span>
+                <span id="chunks" class="stat-value">0</span>
+            </div>
+        </div>
+    </div>
+
+    <div id="hotbar"></div>
+
+    <div id="instructions">
+        <div class="instruction-panel">
+            <h3>Controls</h3>
+            <p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> - Move</p>
+            <p><kbd>Space</kbd> - Jump / Swim Up</p>
+            <p><kbd>Shift</kbd> - Sprint</p>
+            <p><kbd>F</kbd> - Fly Mode</p>
+            <p><kbd>Left Click</kbd> - Break Block</p>
+            <p><kbd>Right Click</kbd> - Place Block</p>
+            <p><kbd>1-9</kbd> - Select Block</p>
+            <p><kbd>ESC</kbd> - Release Mouse</p>
+        </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+</body>
+</html>
