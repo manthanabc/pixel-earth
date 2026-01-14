@@ -509,6 +509,7 @@
             
             <div class="menu-tabs">
                 <button class="tab-btn active" data-tab="graphics">Graphics</button>
+                <button class="tab-btn" data-tab="world">World</button>
                 <button class="tab-btn" data-tab="controls">Controls</button>
             </div>
 
@@ -612,6 +613,25 @@
                             <option value="1.0" selected>Native (1.0x)</option>
                         </select>
                     </div>
+                </div>
+            </div>
+
+            <div class="menu-content" id="tab-world">
+                <div class="setting-row">
+                    <label>Real World Location</label>
+                </div>
+                <div class="setting-row">
+                    <input type="text" id="input-location" placeholder="e.g. New York, Eiffel Tower" 
+                           style="width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #475569; background: #334155; color: white; font-family: 'Outfit';">
+                </div>
+                <div class="setting-row">
+                    <button id="btn-teleport" class="btn-primary">TELEPORT</button>
+                </div>
+                <div class="setting-row">
+                    <p style="font-size: 12px; color: #94a3b8; margin-top: 8px;">
+                        Note: This will clear the current world and generate terrain based on OpenStreetMap data. 
+                        Terrain height is currently approximate.
+                    </p>
                 </div>
             </div>
 

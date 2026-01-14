@@ -12,10 +12,10 @@ import {
 const chunkCache = new Map();
 
 self.onmessage = (e) => {
-    const { type, x, z, modifications } = e.data;
+    const { type, x, z, modifications, osmFeatures } = e.data;
     
     if (type === 'generate') {
-        const result = generateChunkMesh(x, z, modifications);
+        const result = generateChunkMesh(x, z, modifications, osmFeatures);
         
         // Create a copy of the block data to send to main thread
         const blockData = new Uint8Array(result.blockData);
@@ -104,14 +104,171 @@ function getVegetation(wx, wz, biome) {
     return null;
 }
 
-function getChunkData(cx, cz) {
+function getChunkData(cx, cz, osmFeatures) {
     const key = `${cx},${cz}`;
     if (chunkCache.has(key)) {
+        // If we have cached data, we return it. 
+        // NOTE: If we switch between OSM and Procedural, we depend on 'clearCache' message to invalidate this.
         return chunkCache.get(key);
     }
 
     const data = new Uint8Array(CONFIG.CHUNK_SIZE * CONFIG.CHUNK_HEIGHT * CONFIG.CHUNK_SIZE);
     
+    // If we have OSM features, use city generation mode
+    if (osmFeatures && osmFeatures.length > 0) {
+        generateCityChunk(data, cx, cz, osmFeatures);
+    } else {
+        generateProceduralChunk(data, cx, cz);
+    }
+
+    chunkCache.set(key, data);
+    return data;
+}
+
+function generateCityChunk(data, cx, cz, features) {
+    const groundY = 30;
+    
+    // 1. Fill base terrain (Flat)
+    for (let x = 0; x < CONFIG.CHUNK_SIZE; x++) {
+        for (let z = 0; z < CONFIG.CHUNK_SIZE; z++) {
+            for (let y = 0; y < CONFIG.CHUNK_HEIGHT; y++) {
+                const idx = getIndex(x, y, z);
+                if (y === 0) data[idx] = BLOCK_TYPES.BEDROCK;
+                else if (y < groundY) data[idx] = BLOCK_TYPES.DIRT;
+                else if (y === groundY) data[idx] = BLOCK_TYPES.GRASS;
+                else data[idx] = BLOCK_TYPES.AIR;
+            }
+        }
+    }
+
+    // 2. Rasterize Features
+    for (let x = 0; x < CONFIG.CHUNK_SIZE; x++) {
+        for (let z = 0; z < CONFIG.CHUNK_SIZE; z++) {
+            const wx = cx * CONFIG.CHUNK_SIZE + x;
+            const wz = cz * CONFIG.CHUNK_SIZE + z;
+            const idxGround = getIndex(x, groundY, z);
+
+            // Check features
+            // We prioritize: Building > Road > Water > Park
+            
+            let isBuilding = false;
+            let buildingHeight = 0;
+            let isRoad = false;
+            let isWater = false;
+            let isPark = false;
+
+            for (const f of features) {
+                // Quick bounding box check
+                if (wx < f.bounds.minX || wx > f.bounds.maxX || wz < f.bounds.minZ || wz > f.bounds.maxZ) continue;
+
+                if (f.type === 'road') {
+                    // Distance check to line segments
+                    if (isPointNearLineString(wx, wz, f.points, f.width / 2)) {
+                        isRoad = true;
+                    }
+                } else if (f.type === 'building') {
+                     if (isPointInPolygon(wx, wz, f.points)) {
+                         isBuilding = true;
+                         buildingHeight = Math.floor(f.height); // Height in meters approx blocks
+                     }
+                } else if (f.type === 'water') {
+                    if (isPointInPolygon(wx, wz, f.points)) {
+                        isWater = true;
+                    }
+                } else if (f.type === 'park') {
+                    if (isPointInPolygon(wx, wz, f.points)) {
+                        isPark = true;
+                    }
+                }
+            }
+
+            // Apply to blocks
+            if (isBuilding) {
+                // Foundation
+                data[idxGround] = BLOCK_TYPES.CONCRETE;
+                
+                // Walls and floors
+                const roofY = Math.min(groundY + buildingHeight, CONFIG.CHUNK_HEIGHT - 1);
+                
+                for (let y = groundY + 1; y <= roofY; y++) {
+                    const idx = getIndex(x, y, z);
+                    
+                    if (y === roofY) {
+                         data[idx] = BLOCK_TYPES.ROOF;
+                    } else {
+                        // Simple window logic: every few blocks
+                        if ((x % 4 !== 0 && z % 4 !== 0) && (y % 4 !== 0)) {
+                             // Interior (optional, for now solid or empty?)
+                             // Let's make buildings solid for performance and simplicity
+                             // Or just walls? Point-in-polygon is true for interior too.
+                             // To make walls only, we need distance to edge. Expensive.
+                             // Let's make them "Office blocks" - Glass with concrete floors
+                             if (y % 4 === 0) data[idx] = BLOCK_TYPES.CONCRETE; // Floor
+                             else data[idx] = BLOCK_TYPES.GLASS;
+                        } else {
+                            data[idx] = BLOCK_TYPES.CONCRETE; // Pillars/Floors
+                        }
+                        
+                        // Override: if it's the outer shell (we don't know easily without edge check), 
+                        // but filling it solid is fine.
+                        // Actually, let's just make it BRICK or CONCRETE solid for now.
+                        // data[idx] = BLOCK_TYPES.BRICK;
+                    }
+                }
+            } else if (isRoad) {
+                data[idxGround] = BLOCK_TYPES.ASPHALT;
+                // Clear above road
+                for (let y = groundY + 1; y < groundY + 5; y++) {
+                     data[getIndex(x, y, z)] = BLOCK_TYPES.AIR;
+                }
+            } else if (isWater) {
+                // Carve down a bit?
+                data[getIndex(x, groundY, z)] = BLOCK_TYPES.WATER;
+                data[getIndex(x, groundY-1, z)] = BLOCK_TYPES.SAND;
+            } else if (isPark) {
+                data[idxGround] = BLOCK_TYPES.GRASS;
+                // Maybe add a tree?
+                if (Math.random() < 0.05) {
+                    placeTree(data, x, groundY + 1, z, 4, 2);
+                }
+            }
+        }
+    }
+}
+
+function isPointNearLineString(px, pz, points, threshold) {
+    for (let i = 0; i < points.length - 1; i++) {
+        const p1 = points[i];
+        const p2 = points[i+1];
+        if (distToSegmentSquared(px, pz, p1.x, p1.z, p2.x, p2.z) < threshold * threshold) {
+            return true;
+        }
+    }
+    return false;
+}
+
+function distToSegmentSquared(px, pz, x1, z1, x2, z2) {
+    const l2 = (x1 - x2) ** 2 + (z1 - z2) ** 2;
+    if (l2 === 0) return (px - x1) ** 2 + (pz - z1) ** 2;
+    let t = ((px - x1) * (x2 - x1) + (pz - z1) * (z2 - z1)) / l2;
+    t = Math.max(0, Math.min(1, t));
+    return (px - (x1 + t * (x2 - x1))) ** 2 + (pz - (z1 + t * (z2 - z1))) ** 2;
+}
+
+function isPointInPolygon(x, z, poly) {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const xi = poly[i].x, zi = poly[i].z;
+        const xj = poly[j].x, zj = poly[j].z;
+        
+        const intersect = ((zi > z) !== (zj > z)) &&
+            (x < (xj - xi) * (z - zi) / (zj - zi) + xi);
+        if (intersect) inside = !inside;
+    }
+    return inside;
+}
+
+function generateProceduralChunk(data, cx, cz) {
     // 1. Generate base terrain
     for (let x = 0; x < CONFIG.CHUNK_SIZE; x++) {
         for (let z = 0; z < CONFIG.CHUNK_SIZE; z++) {
@@ -234,10 +391,8 @@ function getChunkData(cx, cz) {
             }
         }
     }
-
-    chunkCache.set(key, data);
-    return data;
 }
+
 
 function placeCactus(data, x, y, z, height) {
     for (let i = 0; i < height; i++) {

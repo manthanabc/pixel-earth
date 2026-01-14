@@ -1,5 +1,6 @@
 import * as BABYLON from '@babylonjs/core';
 import { CONFIG, BLOCK_TYPES } from './config.js';
+import { osmSystem } from './systems/osm.js';
 
 export async function createWorld(scene, materials, storage) {
     const world = new World(scene, materials, storage);
@@ -39,6 +40,32 @@ class World {
     async init() {
         // Initial load around 0,0
         this.updateChunks(0, 0);
+    }
+
+    async reset() {
+        // Clear all chunks
+        for (const chunk of this.chunks.values()) {
+            if (chunk.solidMesh) chunk.solidMesh.dispose();
+            if (chunk.waterMesh) chunk.waterMesh.dispose();
+            if (chunk.foliageMesh) chunk.foliageMesh.dispose();
+            if (chunk.leavesMesh) chunk.leavesMesh.dispose();
+        }
+        this.chunks.clear();
+        this.chunkMods.clear();
+        this.chunkQueue = [];
+        this.generatingChunks.clear();
+        this.pendingChunks.clear();
+        this.activeChunks.clear();
+        
+        // Clear workers? Or send clear signal
+        this.workers.forEach(w => w.postMessage({ type: 'clearCache' }));
+        
+        // Reset player chunk tracking
+        this.playerChunk = { x: 0, z: 0 };
+        
+        // Initial load will happen on next update loop or manual trigger
+        // The main loop calls updateChunks every frame usually via update logic
+        // But main.js handles the player reset
     }
 
     getWorker() {
@@ -188,12 +215,19 @@ class World {
                 console.warn("Failed to load chunk mods", e);
             }
         }
+
+        // Get OSM Features if available
+        let osmFeatures = null;
+        if (osmSystem && osmSystem.isLoaded) {
+            osmFeatures = osmSystem.getFeaturesInChunk(x, z, CONFIG.CHUNK_SIZE);
+        }
         
         this.getWorker().postMessage({
             type: 'generate',
             x: x,
             z: z,
-            modifications: modifications
+            modifications: modifications,
+            osmFeatures: osmFeatures
         });
     }
 

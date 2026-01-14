@@ -16,6 +16,7 @@ import { storage } from './storage.js';
 import { getBiome } from './terrainGen.js';
 import { soundManager } from './sound.js';
 import { WeatherSystem } from './weather.js';
+import { osmSystem } from './systems/osm.js';
 
 class Game {
     constructor() {
@@ -850,17 +851,58 @@ class Game {
         const selectRes = document.getElementById('opt-resolution');
         selectRes.addEventListener('change', (e) => {
             const scale = parseFloat(e.target.value);
-            // Hardware scaling level: 1.0 = native, 0.5 = 2x resolution (supersampling), 2.0 = 0.5x resolution (downsampling)
-            // Wait, Babylon logic is: 1 / scale factor.
-            // 1.0 = standard
-            // 0.5 -> We want lower res for performance?
-            // If user selects "0.5 (Low)", they expect pixelated/blurry but fast.
-            // setHardwareScalingLevel(2.0) results in half resolution.
-            
-            // value="0.5" -> Low. We want scalingLevel = 2.0
-            // value="1.0" -> Native. scalingLevel = 1.0
-            
             this.engine.setHardwareScalingLevel(1 / scale);
+        });
+
+        // --- World Tab ---
+        const btnTeleport = document.getElementById('btn-teleport');
+        const inputLocation = document.getElementById('input-location');
+
+        btnTeleport.addEventListener('click', async () => {
+            const query = inputLocation.value.trim();
+            if (!query) return;
+
+            btnTeleport.textContent = "SEARCHING...";
+            btnTeleport.disabled = true;
+
+            try {
+                const result = await osmSystem.resolveLocation(query);
+                
+                if (result) {
+                    console.log("Found location:", result);
+                    btnTeleport.textContent = "TELEPORTING...";
+                    
+                    // Set origin
+                    osmSystem.setOrigin(result.lat, result.lon);
+                    
+                    // Pre-fetch area
+                    await osmSystem.fetchArea(result.lat, result.lon, 1000); // 1km radius
+                    
+                    // Reset World
+                    if (this.world) {
+                        this.world.reset();
+                        // Move player to 0, 100, 0
+                        if (this.player) {
+                            this.player.mesh.position.set(0, 50, 0);
+                            this.player.velocity.set(0, 0, 0);
+                        }
+                    }
+                    
+                    // Resume game
+                    this.resumeGame();
+                    
+                    // Clear input
+                    inputLocation.value = "";
+                } else {
+                    alert("Location not found!");
+                }
+            } catch (e) {
+                console.error(e);
+                alert("Error finding location");
+            } finally {
+                btnTeleport.textContent = "TELEPORT";
+                btnTeleport.disabled = false;
+            }
         });
     }
 

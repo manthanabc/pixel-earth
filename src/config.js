@@ -30,7 +30,13 @@ export const BLOCK_TYPES = {
     DEAD_BUSH: 18,
     COAL_ORE: 19,
     IRON_ORE: 20,
-    GOLD_ORE: 21
+    GOLD_ORE: 21,
+    // City Blocks
+    CONCRETE: 22,
+    ASPHALT: 23,
+    BRICK: 24,
+    GLASS: 25,
+    ROOF: 26
 };
 
 // Colors for vertex coloring (R, G, B)
@@ -55,7 +61,13 @@ export const BLOCK_COLORS = {
     [BLOCK_TYPES.DEAD_BUSH]: [0.4, 0.3, 0.2],
     [BLOCK_TYPES.COAL_ORE]: [0.25, 0.25, 0.25],
     [BLOCK_TYPES.IRON_ORE]: [0.65, 0.55, 0.5],
-    [BLOCK_TYPES.GOLD_ORE]: [0.85, 0.75, 0.3]
+    [BLOCK_TYPES.GOLD_ORE]: [0.85, 0.75, 0.3],
+    // City Colors
+    [BLOCK_TYPES.CONCRETE]: [0.7, 0.7, 0.7],
+    [BLOCK_TYPES.ASPHALT]: [0.2, 0.2, 0.2],
+    [BLOCK_TYPES.BRICK]: [0.6, 0.3, 0.2],
+    [BLOCK_TYPES.GLASS]: [0.8, 0.9, 1.0],
+    [BLOCK_TYPES.ROOF]: [0.3, 0.2, 0.2]
 };
 
 export const BIOME_COLORS = {
