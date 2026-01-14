@@ -49,6 +49,7 @@ class World {
             if (chunk.waterMesh) chunk.waterMesh.dispose();
             if (chunk.foliageMesh) chunk.foliageMesh.dispose();
             if (chunk.leavesMesh) chunk.leavesMesh.dispose();
+            if (chunk.lampMesh) chunk.lampMesh.dispose();
         }
         this.chunks.clear();
         this.chunkMods.clear();
@@ -147,6 +148,7 @@ class World {
                 if (chunk.waterMesh) chunk.waterMesh.dispose();
                 if (chunk.foliageMesh) chunk.foliageMesh.dispose();
                 if (chunk.leavesMesh) chunk.leavesMesh.dispose();
+                if (chunk.lampMesh) chunk.lampMesh.dispose();
                 this.chunks.delete(key);
             }
         }
@@ -218,12 +220,39 @@ class World {
 
         // Get OSM Features if available
         let osmFeatures = null;
-        let elevationData = null;
+        let chunkHeightMap = null; // 16x16 heightmap
+
         if (osmSystem && osmSystem.isLoaded) {
             osmFeatures = osmSystem.getFeaturesInChunk(x, z, CONFIG.CHUNK_SIZE);
-            // Pass elevation data if available
-            if (osmSystem.elevation) {
-                elevationData = osmSystem.elevation;
+            
+            // Calculate heightmap for this chunk and its neighbors (3x3 chunk area = 48x48 blocks)
+            // This allows the worker to correctly generate neighbor chunks for occlusion/AO without artifacts
+            const regionSize = CONFIG.CHUNK_SIZE * 3;
+            chunkHeightMap = new Int16Array(regionSize * regionSize);
+            
+            const startX = (x - 1) * CONFIG.CHUNK_SIZE;
+            const startZ = (z - 1) * CONFIG.CHUNK_SIZE;
+            
+            for (let i = 0; i < regionSize; i++) {
+                for (let j = 0; j < regionSize; j++) {
+                    const wx = startX + i;
+                    const wz = startZ + j;
+                    chunkHeightMap[i + j * regionSize] = osmSystem.getElevation(wx, wz);
+                }
+            }
+
+            // Pre-calculate feature floor heights using main thread elevation system
+            // We need to pass a wider range of features if we want neighbors to be correct, 
+            // but for now let's stick to the current chunk's features for floors.
+            // Features list is already "loose" (includes buffer), so it might work for neighbors too.
+            if (osmFeatures) {
+                for (const f of osmFeatures) {
+                    if (f.type === 'building' && f.floorY === undefined) {
+                        const centerX = (f.bounds.minX + f.bounds.maxX) / 2;
+                        const centerZ = (f.bounds.minZ + f.bounds.maxZ) / 2;
+                        f.floorY = osmSystem.getElevation(centerX, centerZ);
+                    }
+                }
             }
         }
         
@@ -233,12 +262,12 @@ class World {
             z: z,
             modifications: modifications,
             osmFeatures: osmFeatures,
-            elevationData: elevationData
+            regionHeightMap: chunkHeightMap
         });
     }
 
     handleWorkerMessage(e) {
-        const { chunkX, chunkZ, solid, water, foliage, leaves, blockData } = e.data;
+        const { chunkX, chunkZ, solid, water, foliage, leaves, lamp, blockData } = e.data;
         const key = `${chunkX},${chunkZ}`;
 
         this.pendingChunks.delete(key);
@@ -257,6 +286,7 @@ class World {
             if (existingChunk.waterMesh) existingChunk.waterMesh.dispose();
             if (existingChunk.foliageMesh) existingChunk.foliageMesh.dispose();
             if (existingChunk.leavesMesh) existingChunk.leavesMesh.dispose();
+            if (existingChunk.lampMesh) existingChunk.lampMesh.dispose();
         }
 
         const xPos = chunkX * CONFIG.CHUNK_SIZE;
@@ -266,6 +296,7 @@ class World {
         const waterMesh = this.createMesh(water, `chunk_water_${key}`, this.materials.water, xPos, zPos);
         const foliageMesh = this.createMesh(foliage, `chunk_foliage_${key}`, this.materials.foliage, xPos, zPos);
         const leavesMesh = this.createMesh(leaves, `chunk_leaves_${key}`, this.materials.leaves, xPos, zPos);
+        const lampMesh = this.createMesh(lamp, `chunk_lamp_${key}`, this.materials.lamp, xPos, zPos);
         
         if (solidMesh) {
             solidMesh.chunkX = chunkX;
@@ -278,6 +309,7 @@ class World {
             waterMesh,
             foliageMesh,
             leavesMesh,
+            lampMesh,
             isLoaded: true,
             blockData: new Uint8Array(blockData) 
         });

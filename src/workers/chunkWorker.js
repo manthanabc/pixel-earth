@@ -12,19 +12,13 @@ import {
 const chunkCache = new Map();
 
 // Cached elevation data (received from main thread)
-let cachedElevation = null;
+// REMOVED global cachedElevation in favor of per-request regionHeightMap
 
 self.onmessage = (e) => {
-    const { type, x, z, modifications, osmFeatures, elevationData } = e.data;
-    
-    // Cache elevation data if provided
-    if (elevationData && !cachedElevation) {
-        cachedElevation = elevationData;
-        console.log(`Worker received elevation data: ${elevationData.width}x${elevationData.height}`);
-    }
+    const { type, x, z, modifications, osmFeatures, regionHeightMap } = e.data;
     
     if (type === 'generate') {
-        const result = generateChunkMesh(x, z, modifications, osmFeatures);
+        const result = generateChunkMesh(x, z, modifications, osmFeatures, regionHeightMap);
         
         // Create a copy of the block data to send to main thread
         const blockData = new Uint8Array(result.blockData);
@@ -49,6 +43,10 @@ self.onmessage = (e) => {
             result.foliage.normals.buffer,
             result.foliage.indices.buffer,
             result.foliage.colors.buffer,
+            result.lamp.positions.buffer,
+            result.lamp.normals.buffer,
+            result.lamp.indices.buffer,
+            result.lamp.colors.buffer,
             blockData.buffer
         ]);
     } else if (type === 'updateBlock') {
@@ -73,65 +71,7 @@ self.onmessage = (e) => {
 };
 
 // Get real-world elevation at world coordinates with bilinear interpolation
-function getElevationAt(worldX, worldZ) {
-    if (!cachedElevation) return CONFIG.SEA_LEVEL;
-    
-    const elev = cachedElevation;
-    
-    // Convert world coords to lat/lon using stored origin
-    // Origin is at (0,0) in world space, corresponding to center of elevation data
-    const centerLat = (elev.minLat + elev.maxLat) / 2;
-    const centerLon = (elev.minLon + elev.maxLon) / 2;
-    
-    const metersPerLat = 111132.92;
-    const metersPerLon = Math.cos(centerLat * Math.PI / 180) * 40075000 / 360;
-    
-    const lat = centerLat + (worldZ / metersPerLat);
-    const lon = centerLon + (worldX / metersPerLon);
-    
-    // Check bounds
-    if (lat < elev.minLat || lat > elev.maxLat ||
-        lon < elev.minLon || lon > elev.maxLon) {
-        return CONFIG.SEA_LEVEL;
-    }
-    
-    // Calculate grid position with fractional part for interpolation
-    const latRatio = (lat - elev.minLat) / (elev.maxLat - elev.minLat);
-    const lonRatio = (lon - elev.minLon) / (elev.maxLon - elev.minLon);
-    
-    const gridXf = lonRatio * (elev.width - 1);
-    const gridYf = latRatio * (elev.height - 1);
-    
-    // Integer grid positions
-    const x0 = Math.floor(gridXf);
-    const y0 = Math.floor(gridYf);
-    const x1 = Math.min(x0 + 1, elev.width - 1);
-    const y1 = Math.min(y0 + 1, elev.height - 1);
-    
-    // Fractional parts for interpolation
-    const fx = gridXf - x0;
-    const fy = gridYf - y0;
-    
-    // Get four corner elevations
-    const e00 = elev.data[y0 * elev.width + x0] || elev.minElevation || 560;
-    const e10 = elev.data[y0 * elev.width + x1] || elev.minElevation || 560;
-    const e01 = elev.data[y1 * elev.width + x0] || elev.minElevation || 560;
-    const e11 = elev.data[y1 * elev.width + x1] || elev.minElevation || 560;
-    
-    // Bilinear interpolation
-    const realElevation = 
-        e00 * (1 - fx) * (1 - fy) +
-        e10 * fx * (1 - fy) +
-        e01 * (1 - fx) * fy +
-        e11 * fx * fy;
-    
-    // Convert real-world elevation to game Y coordinate
-    // Normalize: subtract minimum elevation and add base level
-    const minElev = elev.minElevation || 550;
-    const gameY = CONFIG.SEA_LEVEL + (realElevation - minElev);
-    
-    return Math.floor(gameY);
-}
+// Function removed as elevation is now passed via regionHeightMap from main thread
 
 
 function updateBlock(cx, cz, lx, ly, lz, blockType) {
@@ -180,7 +120,7 @@ function getVegetation(wx, wz, biome) {
     return null;
 }
 
-function getChunkData(cx, cz, osmFeatures) {
+function getChunkData(cx, cz, osmFeatures, regionHeightMap, centerCX, centerCZ) {
     const key = `${cx},${cz}`;
     if (chunkCache.has(key)) {
         // If we have cached data, we return it. 
@@ -192,7 +132,7 @@ function getChunkData(cx, cz, osmFeatures) {
     
     // If we have OSM features (even empty array, meaning we are in OSM mode), use city generation
     if (osmFeatures) {
-        generateCityChunk(data, cx, cz, osmFeatures);
+        generateCityChunk(data, cx, cz, osmFeatures, regionHeightMap, centerCX, centerCZ);
     } else {
         generateProceduralChunk(data, cx, cz);
     }
@@ -202,25 +142,48 @@ function getChunkData(cx, cz, osmFeatures) {
 }
 
 
-function generateCityChunk(data, cx, cz, features) {
-    // Build heightmap using real elevation data
+function generateCityChunk(data, cx, cz, features, regionHeightMap, centerCX, centerCZ) {
+    // Build heightmap using passed regionHeightMap
     const heightMap = new Int16Array(CONFIG.CHUNK_SIZE * CONFIG.CHUNK_SIZE);
     
-    for (let x = 0; x < CONFIG.CHUNK_SIZE; x++) {
-        for (let z = 0; z < CONFIG.CHUNK_SIZE; z++) {
-            const wx = cx * CONFIG.CHUNK_SIZE + x;
-            const wz = cz * CONFIG.CHUNK_SIZE + z;
-            heightMap[x + z * CONFIG.CHUNK_SIZE] = getElevationAt(wx, wz);
+    // Determine offset of this chunk (cx, cz) relative to the region (centerCX, centerCZ)
+    // regionHeightMap covers 3x3 chunks centered at (centerCX, centerCZ)
+    // Top-left of region is at chunk (centerCX - 1, centerCZ - 1)
+    
+    // If regionHeightMap is not provided (e.g. legacy call or error), fall back to SEA_LEVEL
+    // But generateChunkMesh should always provide it now for OSM mode.
+    
+    if (regionHeightMap) {
+        const regionWidth = CONFIG.CHUNK_SIZE * 3;
+        const chunkOffsetX = (cx - (centerCX - 1)) * CONFIG.CHUNK_SIZE;
+        const chunkOffsetZ = (cz - (centerCZ - 1)) * CONFIG.CHUNK_SIZE;
+        
+        // Check if this chunk is actually inside the region
+        if (chunkOffsetX >= 0 && chunkOffsetX + CONFIG.CHUNK_SIZE <= regionWidth &&
+            chunkOffsetZ >= 0 && chunkOffsetZ + CONFIG.CHUNK_SIZE <= regionWidth) {
+                
+            for (let x = 0; x < CONFIG.CHUNK_SIZE; x++) {
+                for (let z = 0; z < CONFIG.CHUNK_SIZE; z++) {
+                    const regionIndex = (chunkOffsetX + x) + (chunkOffsetZ + z) * regionWidth;
+                    heightMap[x + z * CONFIG.CHUNK_SIZE] = regionHeightMap[regionIndex];
+                }
+            }
+        } else {
+            // Fallback if out of bounds (should not happen for immediate neighbors)
+             for (let i = 0; i < heightMap.length; i++) heightMap[i] = CONFIG.SEA_LEVEL;
         }
+    } else {
+         // Fallback if no map provided
+         for (let i = 0; i < heightMap.length; i++) heightMap[i] = CONFIG.SEA_LEVEL;
     }
     
     // Pre-calculate building floor heights based on terrain
+    // We update features in place, but since features are shared, this might be redundant but safe
     for (const f of features) {
         if (f.type === 'building' && f.floorY === undefined) {
-            // Sample height at center of building
-            const centerX = (f.bounds.minX + f.bounds.maxX) / 2;
-            const centerZ = (f.bounds.minZ + f.bounds.maxZ) / 2;
-            f.floorY = getElevationAt(centerX, centerZ);
+             // If floorY wasn't set by main thread (it should be), we can't easily calculate it here 
+             // without full elevation data. Main thread sets it now.
+             f.floorY = CONFIG.SEA_LEVEL;
         }
     }
 
@@ -390,7 +353,7 @@ function generateCityChunk(data, cx, cz, features) {
                     let glassBlock = BLOCK_TYPES.GLASS;
                     let roofBlock = BLOCK_TYPES.ROOF;
                     
-                    // Determine style based on subtype and height
+                    // 1. Set defaults based on subtype
                     if (feature.subtype === 'apartments' || feature.subtype === 'residential') {
                          wallBlock = BLOCK_TYPES.BRICK;
                          glassBlock = BLOCK_TYPES.GLASS;
@@ -400,17 +363,30 @@ function generateCityChunk(data, cx, cz, features) {
                          glassBlock = BLOCK_TYPES.GLASS;
                          roofBlock = BLOCK_TYPES.CONCRETE;
                     } else if (feature.subtype === 'industrial') {
-                         wallBlock = BLOCK_TYPES.STONE; // Use stone/cobble for industrial look
-                         glassBlock = BLOCK_TYPES.IRON_ORE; // Grates/Metal look
+                         wallBlock = BLOCK_TYPES.STONE; 
+                         glassBlock = BLOCK_TYPES.IRON_ORE; 
                          roofBlock = BLOCK_TYPES.STONE;
                     }
+                    
+                    // 2. Override with explicit OSM material/color tags if present
+                    if (feature.material) {
+                        switch (feature.material) {
+                            case 'brick': wallBlock = BLOCK_TYPES.BRICK; break;
+                            case 'plaster': wallBlock = BLOCK_TYPES.PLASTER; break;
+                            case 'metal': wallBlock = BLOCK_TYPES.METAL_BLOCK; break;
+                            case 'concrete': wallBlock = BLOCK_TYPES.CONCRETE; break;
+                            case 'glass': wallBlock = BLOCK_TYPES.GLASS; break;
+                            case 'wood': wallBlock = BLOCK_TYPES.PLANKS; break;
+                            case 'stone': wallBlock = BLOCK_TYPES.STONE; break;
+                        }
+                    }
 
-                    // Height overrides for skyscrapers
-                    if (isSkyscraper) {
+                    // Height overrides for skyscrapers (force modern look unless explicit material says otherwise)
+                    if (isSkyscraper && !feature.material) {
                         wallBlock = BLOCK_TYPES.CONCRETE;
                         glassBlock = BLOCK_TYPES.GLASS;
                         roofBlock = BLOCK_TYPES.CONCRETE;
-                    } else if (!isTall && feature.subtype === 'generic') {
+                    } else if (!isTall && feature.subtype === 'generic' && !feature.material) {
                          // Default small house
                          wallBlock = BLOCK_TYPES.BRICK;
                          glassBlock = BLOCK_TYPES.GLASS;
@@ -862,8 +838,8 @@ function getBlock(data, x, y, z) {
     return data[getIndex(x, y, z)];
 }
 
-function generateChunkMesh(cx, cz, modifications, osmFeatures) {
-    const currentChunk = getChunkData(cx, cz, osmFeatures);
+function generateChunkMesh(cx, cz, modifications, osmFeatures, regionHeightMap) {
+    const currentChunk = getChunkData(cx, cz, osmFeatures, regionHeightMap, cx, cz);
     
     // Apply modifications
     if (modifications) {
@@ -874,10 +850,10 @@ function generateChunkMesh(cx, cz, modifications, osmFeatures) {
     
     // Neighbors for boundary checks
     const neighbors = {
-        xPos: getChunkData(cx + 1, cz, osmFeatures),
-        xNeg: getChunkData(cx - 1, cz, osmFeatures),
-        zPos: getChunkData(cx, cz + 1, osmFeatures),
-        zNeg: getChunkData(cx, cz - 1, osmFeatures)
+        xPos: getChunkData(cx + 1, cz, osmFeatures, regionHeightMap, cx, cz),
+        xNeg: getChunkData(cx - 1, cz, osmFeatures, regionHeightMap, cx, cz),
+        zPos: getChunkData(cx, cz + 1, osmFeatures, regionHeightMap, cx, cz),
+        zNeg: getChunkData(cx, cz - 1, osmFeatures, regionHeightMap, cx, cz)
     };
 
     // Helper to get block type
@@ -905,6 +881,9 @@ function generateChunkMesh(cx, cz, modifications, osmFeatures) {
     // --- Pass 4: Foliage Meshing ---
     const foliageMesh = meshFoliage(currentChunk);
 
+    // --- Pass 5: Lamp Meshing ---
+    const lampMesh = meshPass(currentChunk, getBlockType, 'lamp');
+
     return {
         chunkX: cx,
         chunkZ: cz,
@@ -912,8 +891,10 @@ function generateChunkMesh(cx, cz, modifications, osmFeatures) {
         water: waterMesh,
         leaves: leavesMesh,
         foliage: foliageMesh,
+        lamp: lampMesh,
         blockData: currentChunk
     };
+
 }
 
 function isFoliage(type) {
@@ -987,8 +968,16 @@ function meshPass(currentChunk, getBlockType, passType) {
                                     type = b1;
                                 }
                             }
+                        } else if (passType === 'lamp') {
+                            const isLamp1 = (b1 === BLOCK_TYPES.LAMP);
+                            if (isLamp1) {
+                                if (isTransparent(b2)) {
+                                    render = true;
+                                    type = b1;
+                                }
+                            }
                         } else { // Solid
-                            const isSolid1 = (b1 !== BLOCK_TYPES.AIR && b1 !== BLOCK_TYPES.WATER && b1 !== BLOCK_TYPES.ICE && b1 !== BLOCK_TYPES.LEAVES && !isFoliage(b1));
+                            const isSolid1 = (b1 !== BLOCK_TYPES.AIR && b1 !== BLOCK_TYPES.WATER && b1 !== BLOCK_TYPES.ICE && b1 !== BLOCK_TYPES.LEAVES && !isFoliage(b1) && b1 !== BLOCK_TYPES.LAMP);
                             
                             if (isSolid1) {
                                 // Render if b2 is transparent

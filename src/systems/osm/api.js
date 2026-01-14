@@ -119,6 +119,35 @@ export class OSMAPI {
         throw lastError || new Error("All Overpass servers failed.");
     }
 
+    async fetchElevation(locations) {
+        // locations: array of {latitude, longitude}
+        // Free API: https://api.open-elevation.com/api/v1/lookup
+        // Limit: usually ~100 locations per request recommended
+        
+        const url = 'https://api.open-elevation.com/api/v1/lookup';
+        try {
+            const response = await fetch(url, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ locations })
+            });
+
+            if (!response.ok) {
+                // If API fails, return null so caller can use fallback
+                console.warn(`Elevation API returned ${response.status}`);
+                return null;
+            }
+
+            const data = await response.json();
+            return data.results; // [{latitude, longitude, elevation}, ...]
+        } catch (e) {
+            console.warn("Elevation fetch failed:", e);
+            return null;
+        }
+    }
+
     async geocode(query) {
         // Check if query is coordinates (Lat, Lon)
         const coordMatch = query.match(/^(-?\d+(\.\d+)?),\s*(-?\d+(\.\d+)?)$/);

@@ -11,6 +11,9 @@ export class OSMSystem {
         // key: "latGrid,lonGrid", value: [features]
         this.tileFeatures = new Map();
         
+        // Elevation tiles: key: "latGrid,lonGrid", value: { width, height, minLat, ... data: [] }
+        this.elevationTiles = new Map();
+
         // Set of loaded tile keys "latGrid,lonGrid"
         this.loadedTiles = new Set();
         
@@ -18,6 +21,7 @@ export class OSMSystem {
         
         // Elevation data
         this.elevation = null;
+        this.baseElevation = 550; // Default base elevation (Pune approx)
         
         // Streaming state
         this.lastUpdatePos = { x: 0, z: 0 };
@@ -32,8 +36,10 @@ export class OSMSystem {
     setOrigin(lat, lon) {
         this.coordinates.setOrigin(lat, lon);
         this.tileFeatures.clear();
+        this.elevationTiles.clear(); // Clear dynamic elevation tiles
         this.loadedTiles.clear();
         this.elevation = null; // Clear elevation data for new location
+        this.baseElevation = null; // Reset base elevation, wait for data to calibrate
         this.isLoaded = true;
         this.lastUpdatePos = { x: 0, z: 0 };
         
@@ -80,8 +86,10 @@ export class OSMSystem {
             // Store elevation data
             if (elevationData) {
                 this.elevation = elevationData;
+                this.baseElevation = elevationData.minElevation || 550;
                 console.log(`Elevation grid: ${elevationData.width}x${elevationData.height}, range: ${elevationData.minElevation?.toFixed(1)}m - ${elevationData.maxElevation?.toFixed(1)}m`);
             }
+
             
             // Parse features using the parser (which uses the coordinate system we just set)
             const features = this.parser.parse(osmData);
@@ -215,13 +223,55 @@ export class OSMSystem {
 
     async fetchTile(key, minLat, minLon, maxLat, maxLon) {
         try {
-            const data = await this.api.fetchArea(minLat, minLon, maxLat, maxLon);
-            const newFeatures = this.parser.parse(data);
-            
+            // Prepare elevation grid (approx 100m resolution for dynamic tiles)
+            // 0.01 deg ~ 1111m. Reduce to 9 steps (10x10 = 100 points) to be safe with API limits (usually 100)
+            const steps = 9; 
+            const locations = [];
+            for (let i = 0; i <= steps; i++) {
+                for (let j = 0; j <= steps; j++) {
+                    const lat = minLat + (i / steps) * (maxLat - minLat);
+                    const lon = minLon + (j / steps) * (maxLon - minLon);
+                    locations.push({ latitude: lat, longitude: lon });
+                }
+            }
+
+            // Fetch OSM and Elevation in parallel
+            const [osmData, elevResults] = await Promise.all([
+                this.api.fetchArea(minLat, minLon, maxLat, maxLon),
+                this.api.fetchElevation(locations)
+            ]);
+
+            // Process OSM
+            const newFeatures = this.parser.parse(osmData);
             this.tileFeatures.set(key, newFeatures);
             
+            // Process Elevation
+            if (elevResults && elevResults.length === locations.length) {
+                const elevData = new Float32Array(locations.length);
+                let minTileElev = Infinity;
+                
+                for(let k = 0; k < elevResults.length; k++) {
+                    const e = elevResults[k].elevation || 560;
+                    elevData[k] = e;
+                    if (e < minTileElev) minTileElev = e;
+                }
+                
+                // Calibrate base elevation if not set (first dynamic load)
+                if (this.baseElevation === null) {
+                    this.baseElevation = minTileElev;
+                    console.log(`Calibrated world base elevation to ${this.baseElevation}m`);
+                }
+                
+                this.elevationTiles.set(key, {
+                    width: steps + 1,
+                    height: steps + 1,
+                    minLat, minLon, maxLat, maxLon,
+                    data: elevData
+                });
+            }
+
             // Calculate world bounds of this tile to notify world
-            if (this.onDataLoaded && newFeatures.length > 0) {
+            if (this.onDataLoaded) {
                  const p1 = this.coordinates.toWorld(minLat, minLon);
                  const p2 = this.coordinates.toWorld(maxLat, maxLon);
                  
@@ -230,7 +280,11 @@ export class OSMSystem {
                  const bMaxX = Math.max(p1.x, p2.x);
                  const bMaxZ = Math.max(p1.z, p2.z);
                  
-                 this.onDataLoaded({ minX: bMinX, minZ: bMinZ, maxX: bMaxX, maxZ: bMaxZ });
+                 // Notify even if no features, so terrain can update? 
+                 // Currently world only cares about chunks, but maybe useful.
+                 if (newFeatures.length > 0) {
+                     this.onDataLoaded({ minX: bMinX, minZ: bMinZ, maxX: bMaxX, maxZ: bMaxZ });
+                 }
             }
 
         } catch (e) {
@@ -375,40 +429,85 @@ export class OSMSystem {
     
     // Get elevation at world coordinates (meters)
     getElevation(worldX, worldZ) {
-        if (!this.elevation) return 30; // Default sea level if no elevation data
-        
-        const elev = this.elevation;
-        
-        // Convert world coords to lat/lon
-        const geo = this.toLatLon(worldX, worldZ);
-        if (!geo) return 30;
-        
-        // Check bounds
-        if (geo.lat < elev.minLat || geo.lat > elev.maxLat ||
-            geo.lon < elev.minLon || geo.lon > elev.maxLon) {
-            return 30;
+        // 1. Try static elevation data first (if we are within its bounds)
+        if (this.elevation) {
+            const elev = this.elevation;
+            const geo = this.toLatLon(worldX, worldZ);
+            
+            if (geo && 
+                geo.lat >= elev.minLat && geo.lat <= elev.maxLat &&
+                geo.lon >= elev.minLon && geo.lon <= elev.maxLon) {
+                
+                return this.getInterpolatedElevationFromGrid(geo.lat, geo.lon, elev, this.baseElevation);
+            }
         }
         
+        // 2. Try dynamic elevation tiles
+        const geo = this.toLatLon(worldX, worldZ);
+        if (geo) {
+            const gridSize = 0.01;
+            const latGrid = Math.floor(geo.lat / gridSize);
+            const lonGrid = Math.floor(geo.lon / gridSize);
+            const key = `${latGrid},${lonGrid}`;
+            
+            const tile = this.elevationTiles.get(key);
+            if (tile) {
+                // Use consistent world baseline
+                // If baseElevation not yet calibrated, use the tile's own data or fallback
+                const base = this.baseElevation !== null ? this.baseElevation : (tile.data[0] || 560);
+                return this.getInterpolatedElevationFromGrid(geo.lat, geo.lon, tile, base);
+            }
+        }
+
+        return 30; // Default sea level if no elevation data
+    }
+    
+    getInterpolatedElevationFromGrid(lat, lon, grid, baseElev) {
         // Calculate grid position
-        const latRatio = (geo.lat - elev.minLat) / (elev.maxLat - elev.minLat);
-        const lonRatio = (geo.lon - elev.minLon) / (elev.maxLon - elev.minLon);
+        const latRatio = (lat - grid.minLat) / (grid.maxLat - grid.minLat);
+        const lonRatio = (lon - grid.minLon) / (grid.maxLon - grid.minLon);
         
-        const gridX = Math.floor(lonRatio * elev.width);
-        const gridY = Math.floor(latRatio * elev.height);
+        // Map to grid coordinates (float)
+        // Use (width - 1) because indices go from 0 to width-1
+        const gridX = lonRatio * (grid.width - 1);
+        const gridY = latRatio * (grid.height - 1);
         
-        // Clamp to grid bounds
-        const x = Math.max(0, Math.min(elev.width - 1, gridX));
-        const y = Math.max(0, Math.min(elev.height - 1, gridY));
+        // Clamp to valid range
+        const gx = Math.max(0, Math.min(grid.width - 1.001, gridX));
+        const gy = Math.max(0, Math.min(grid.height - 1.001, gridY));
         
-        const idx = y * elev.width + x;
-        const realElevation = elev.data[idx] || 560; // Pune average
+        // Integer parts (top-left)
+        const x0 = Math.floor(gx);
+        const y0 = Math.floor(gy);
         
-        // Convert real-world elevation to game Y coordinate
-        // Normalize: subtract minimum elevation and scale
-        const minElev = elev.minElevation || 550;
-        const gameY = 30 + (realElevation - minElev); // 30 is base game level
+        // Neighbor (bottom-right)
+        const x1 = Math.min(x0 + 1, grid.width - 1);
+        const y1 = Math.min(y0 + 1, grid.height - 1);
         
-        return Math.floor(gameY);
+        // Fractional parts for interpolation weights
+        const dx = gx - x0;
+        const dy = gy - y0;
+        
+        // Fetch 4 samples
+        const h00 = grid.data[y0 * grid.width + x0];
+        const h10 = grid.data[y0 * grid.width + x1];
+        const h01 = grid.data[y1 * grid.width + x0];
+        const h11 = grid.data[y1 * grid.width + x1];
+        
+        // Bilinear interpolation
+        // Interpolate along X
+        const h0 = h00 * (1 - dx) + h10 * dx;
+        const h1 = h01 * (1 - dx) + h11 * dx;
+        
+        // Interpolate along Y
+        const h = h0 * (1 - dy) + h1 * dy;
+        
+        // Static data/Tile data is absolute elevation (e.g. 560m)
+        // Convert to Game Y: SEA_LEVEL + (Real - Base)
+        const realElevation = h || 560; // fallback if NaN
+        const minElev = baseElev || 560;
+        
+        return Math.floor(30 + (realElevation - minElev));
     }
     
     // Get elevation data bounds in world coordinates

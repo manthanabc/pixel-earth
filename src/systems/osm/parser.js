@@ -69,6 +69,23 @@ export class OSMParser {
                         else if (subtype === 'house' || subtype === 'residential') height = 6;
                         else height = 8; // Default 2 stories
                     }
+
+                    // Parse Material/Color hints
+                    let material = null;
+                    if (el.tags['building:material']) material = el.tags['building:material'];
+                    else if (el.tags['building:colour']) {
+                        const col = el.tags['building:colour'].toLowerCase();
+                        if (col.includes('red') || col.includes('brown') || col.includes('brick')) material = 'brick';
+                        else if (col.includes('white') || col.includes('beige') || col.includes('cream')) material = 'plaster';
+                        else if (col.includes('glass') || col.includes('blue')) material = 'glass';
+                        else if (col.includes('metal') || col.includes('silver') || col.includes('grey')) material = 'metal';
+                        else if (col.includes('wood')) material = 'wood';
+                        else if (col.includes('stone') || col.includes('grey')) material = 'stone';
+                    }
+                    
+                    // Store variant for worker
+                    if (material === 'brick' && !subtype) subtype = 'residential'; // fallback hint
+
                 } else if (el.tags.highway) {
                     type = 'road';
                     width = this.getRoadWidth(el.tags.highway);
@@ -118,6 +135,8 @@ export class OSMParser {
                     tags: el.tags,
                     height,
                     width,
+                    material: material, // Use the parsed/inferred material
+                    color: el.tags['building:colour'] || null,
                     bounds: { minX, minZ, maxX, maxZ }
                 });
             }

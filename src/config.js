@@ -1,6 +1,6 @@
 export const CONFIG = {
     CHUNK_SIZE: 16,
-    CHUNK_HEIGHT: 128,
+    CHUNK_HEIGHT: 256,
     RENDER_DISTANCE: 20, // Increased for vaster views
     SEA_LEVEL: 30,
     NOISE_SCALE: 0.005,
@@ -44,7 +44,10 @@ export const BLOCK_TYPES = {
     GROUND_CEMETERY: 30,
     GROUND_SPORT: 31,
     // Props
-    LAMP: 32
+    LAMP: 32,
+    // Additional Materials
+    PLASTER: 33, // White/Beige
+    METAL_BLOCK: 34 // Silver/Grey
 };
 
 // Colors for vertex coloring (R, G, B)
@@ -83,7 +86,10 @@ export const BLOCK_COLORS = {
     [BLOCK_TYPES.GROUND_CEMETERY]: [0.3, 0.45, 0.3], // Dark Green
     [BLOCK_TYPES.GROUND_SPORT]: [0.8, 0.4, 0.3], // Clay/Track color
     // Props
-    [BLOCK_TYPES.LAMP]: [1.0, 0.9, 0.6] // Warm light
+    [BLOCK_TYPES.LAMP]: [1.0, 0.9, 0.6], // Warm light
+    // Additional Materials
+    [BLOCK_TYPES.PLASTER]: [0.9, 0.88, 0.82], // Off-white/Beige
+    [BLOCK_TYPES.METAL_BLOCK]: [0.65, 0.7, 0.75] // Metallic Grey
 };
 
 export const BIOME_COLORS = {

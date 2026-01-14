@@ -224,10 +224,19 @@ export function createMaterials(scene) {
         }
     };
 
+    // 5. Lamp Material (Emissive)
+    const lampMaterial = new BABYLON.StandardMaterial("lampMaterial", scene);
+    lampMaterial.diffuseColor = new BABYLON.Color3(1.0, 0.9, 0.6);
+    lampMaterial.emissiveColor = new BABYLON.Color3(1.0, 0.9, 0.6);
+    lampMaterial.specularColor = new BABYLON.Color3(0, 0, 0);
+    lampMaterial.backFaceCulling = true;
+
     materials.terrain = terrainMaterial;
     materials.water = waterMaterial;
     materials.foliage = foliageMaterial;
     materials.leaves = leavesMaterial;
+    materials.lamp = lampMaterial;
+
     
     // Initialize textures (Default to Low for performance as requested)
     updateMaterialsTextures(scene, materials, 'low');

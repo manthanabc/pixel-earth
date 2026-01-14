@@ -2,6 +2,7 @@ import * as BABYLON from '@babylonjs/core';
 import { CONFIG, BLOCK_TYPES, isSolid, BLOCK_COLORS } from './config.js';
 import { soundManager } from './sound.js';
 import { calculateHeight } from './terrainGen.js';
+import { osmSystem } from './systems/osm.js';
 
 export function createPlayer(scene, camera, world, particleManager) {
     const player = {
@@ -48,7 +49,18 @@ export function createPlayer(scene, camera, world, particleManager) {
             // Determine spawn height
             const spawnX = 0;
             const spawnZ = 0;
-            const groundHeight = calculateHeight(spawnX, spawnZ);
+            
+            let groundHeight = CONFIG.SEA_LEVEL;
+            
+            // Try OSM elevation first
+            if (osmSystem && osmSystem.isLoaded) {
+                groundHeight = osmSystem.getElevation(spawnX, spawnZ);
+                // If it returns exact SEA_LEVEL (30), it might be default/unloaded, 
+                // but usually it's fine.
+            } else {
+                // Fallback to terrainGen
+                groundHeight = calculateHeight(spawnX, spawnZ);
+            }
             
             // Spawn above highest point (terrain or sea level)
             const spawnY = Math.max(groundHeight, CONFIG.SEA_LEVEL) + 5;
