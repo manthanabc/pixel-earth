@@ -93,6 +93,10 @@ class Game {
         // Initialize storage
         await storage.init();
 
+        // Initialize OSM (Prefetch default location)
+        this.updateLoadingProgress(60);
+        await osmSystem.init();
+
         // Create world
         this.world = await createWorld(this.scene, this.materials, storage);
 
@@ -157,6 +161,12 @@ class Game {
             const dt = this.engine.getDeltaTime() / 1000;
             this.updateDayNightCycle(dt);
             this.animateWater(dt);
+            
+            // Streaming OSM Data
+            if (this.player) {
+                osmSystem.update(this.player.position.x, this.player.position.z);
+            }
+
             this.scene.render();
             this.updateUI();
         });
@@ -756,9 +766,10 @@ class Game {
             }
             // Trigger world update immediately if possible
             if (this.world && this.player) {
-                this.world.updateChunks(this.player.mesh.position.x, this.player.mesh.position.z);
+                this.world.updateChunks(this.player.position.x, this.player.position.z);
             }
         });
+
 
         // Shadows
         const toggleShadows = document.getElementById('opt-shadows');
@@ -883,10 +894,11 @@ class Game {
                         this.world.reset();
                         // Move player to 0, 100, 0
                         if (this.player) {
-                            this.player.mesh.position.set(0, 50, 0);
+                            this.player.position.set(0, 50, 0);
                             this.player.velocity.set(0, 0, 0);
                         }
                     }
+
                     
                     // Resume game
                     this.resumeGame();
