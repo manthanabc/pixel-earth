@@ -268,11 +268,13 @@
             justify-content: center;
             align-items: center;
             opacity: 1;
-            transition: opacity 0.2s ease;
+            transition: opacity 0.2s ease, visibility 0.2s;
+            visibility: visible;
         }
 
         #pauseMenu.hidden {
             opacity: 0;
+            visibility: hidden;
             pointer-events: none;
         }
 
@@ -491,6 +493,26 @@
             font-weight: 600;
             letter-spacing: 1px;
         }
+
+        #minimap-container {
+            position: fixed;
+            bottom: 24px;
+            right: 24px;
+            width: 240px;
+            height: 240px;
+            border-radius: 12px;
+            border: 2px solid rgba(255, 255, 255, 0.1);
+            overflow: hidden;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+            z-index: 90;
+            background: #1e293b;
+        }
+
+        #minimap {
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
     </style>
 </head>
 <body>
@@ -514,6 +536,14 @@
             </div>
 
             <div class="menu-content active" id="tab-graphics">
+                <div class="setting-row">
+                    <label>Mouse Sensitivity</label>
+                    <div class="setting-control">
+                        <input type="range" id="opt-sensitivity" min="1" max="100" value="50">
+                        <span id="val-sensitivity">50</span>
+                    </div>
+                </div>
+
                 <div class="setting-row">
                     <label>Render Distance</label>
                     <div class="setting-control">
@@ -668,7 +698,15 @@
                 <span class="stat-label">CHUNKS</span>
                 <span id="chunks" class="stat-value">0</span>
             </div>
+            <div class="stat-row">
+                <span class="stat-label">GPS</span>
+                <span id="latlon" class="stat-value">0.0000, 0.0000</span>
+            </div>
         </div>
+    </div>
+
+    <div id="minimap-container">
+        <canvas id="minimap" width="240" height="240"></canvas>
     </div>
 
     <div id="hotbar"></div>

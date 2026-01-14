@@ -1,3 +1,4 @@
+import { Minimap } from './minimap.js';
 import * as BABYLON from '@babylonjs/core';
 import { SSAO2RenderingPipeline } from '@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/ssao2RenderingPipeline';
 import { DefaultRenderingPipeline } from '@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/defaultRenderingPipeline';
@@ -47,6 +48,7 @@ class Game {
         this.isLoaded = false;
         this.selectedBlockType = 1;
         this.isPaused = false;
+        this.minimap = null;
     }
 
     async init() {
@@ -93,7 +95,7 @@ class Game {
         // Initialize storage
         await storage.init();
 
-        // Initialize OSM (Prefetch default location)
+        // Initialize OSM
         this.updateLoadingProgress(60);
         await osmSystem.init();
 
@@ -106,8 +108,16 @@ class Game {
         this.player = createPlayer(this.scene, this.camera, this.world, this.particleManager);
 
         this.updateLoadingProgress(95);
+        
+        // Initialize Minimap
+        try {
+            this.minimap = new Minimap('minimap', this.player, osmSystem);
+        } catch (e) {
+            console.error("Minimap initialization failed:", e);
+        }
 
         // Initialize Weather System
+        // ... existing code ...
         this.weather = new WeatherSystem(this.scene, this.player);
         
         // Setup SSAO
@@ -165,6 +175,11 @@ class Game {
             // Streaming OSM Data
             if (this.player) {
                 osmSystem.update(this.player.position.x, this.player.position.z);
+            }
+            
+            // Update Minimap
+            if (this.minimap) {
+                this.minimap.update();
             }
 
             this.scene.render();
@@ -709,12 +724,20 @@ class Game {
         const fps = document.getElementById('fps');
         const position = document.getElementById('position');
         const chunks = document.getElementById('chunks');
+        const latlon = document.getElementById('latlon');
 
         if (fps) fps.textContent = `${this.engine.getFps().toFixed(0)}`;
 
-        if (this.camera && position) {
-            const pos = this.camera.position;
+        if (this.player && position) {
+            const pos = this.player.position;
             position.textContent = `${pos.x.toFixed(0)}, ${pos.y.toFixed(0)}, ${pos.z.toFixed(0)}`;
+            
+            if (latlon) {
+                const geo = osmSystem.toLatLon(pos.x, pos.z);
+                if (geo) {
+                    latlon.textContent = `${geo.lat.toFixed(5)}, ${geo.lon.toFixed(5)}`;
+                }
+            }
         }
 
         if (this.world && chunks) {
@@ -750,7 +773,32 @@ class Game {
 
         // --- Graphics Settings Listeners ---
 
-        // Render Distance
+        // Mouse Sensitivity
+        const sliderSensitivity = document.getElementById('opt-sensitivity');
+        const valSensitivity = document.getElementById('val-sensitivity');
+        
+        sliderSensitivity.addEventListener('input', (e) => {
+            const val = parseInt(e.target.value);
+            valSensitivity.textContent = val;
+            if (this.camera) {
+                // Base angularSensibility is 1000 (lower is faster)
+                // Range 1-100. 
+                // 1 = Very Slow (high sensibility val)
+                // 50 = Normal (1000)
+                // 100 = Very Fast (low sensibility val)
+                
+                // Map 1..100 to 4000..200
+                // 1 -> 4000
+                // 50 -> 1000
+                // 100 -> 200
+                
+                // Inverse log scale works best for sensibility
+                const sens = 4000 / (val / 12); 
+                this.camera.angularSensibility = sens;
+            }
+        });
+
+        // Render Distance        // Render Distance
         const sliderRenderDist = document.getElementById('opt-renderDist');
         const valRenderDist = document.getElementById('val-renderDist');
         
@@ -886,13 +934,13 @@ class Game {
                     // Set origin
                     osmSystem.setOrigin(result.lat, result.lon);
                     
-                    // Pre-fetch area
-                    await osmSystem.fetchArea(result.lat, result.lon, 1000); // 1km radius
+                    // Pre-fetch small area (just 3x3 grid = 9 tiles max)
+                    await osmSystem.fetchArea(result.lat, result.lon, 300);
                     
                     // Reset World
                     if (this.world) {
                         this.world.reset();
-                        // Move player to 0, 100, 0
+                        // Move player to 0, 50, 0
                         if (this.player) {
                             this.player.position.set(0, 50, 0);
                             this.player.velocity.set(0, 0, 0);
@@ -910,7 +958,7 @@ class Game {
                 }
             } catch (e) {
                 console.error(e);
-                alert("Error finding location");
+                alert("Error finding location: " + e.message);
             } finally {
                 btnTeleport.textContent = "TELEPORT";
                 btnTeleport.disabled = false;

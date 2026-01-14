@@ -11,8 +11,17 @@ import {
 // Cache for generated chunk data
 const chunkCache = new Map();
 
+// Cached elevation data (received from main thread)
+let cachedElevation = null;
+
 self.onmessage = (e) => {
-    const { type, x, z, modifications, osmFeatures } = e.data;
+    const { type, x, z, modifications, osmFeatures, elevationData } = e.data;
+    
+    // Cache elevation data if provided
+    if (elevationData && !cachedElevation) {
+        cachedElevation = elevationData;
+        console.log(`Worker received elevation data: ${elevationData.width}x${elevationData.height}`);
+    }
     
     if (type === 'generate') {
         const result = generateChunkMesh(x, z, modifications, osmFeatures);
@@ -55,8 +64,75 @@ self.onmessage = (e) => {
         }
     } else if (type === 'clearCache') {
         chunkCache.clear();
+        cachedElevation = null;
+    } else if (type === 'invalidateChunk') {
+        const { x, z } = e.data;
+        const key = `${x},${z}`;
+        chunkCache.delete(key);
     }
 };
+
+// Get real-world elevation at world coordinates with bilinear interpolation
+function getElevationAt(worldX, worldZ) {
+    if (!cachedElevation) return CONFIG.SEA_LEVEL;
+    
+    const elev = cachedElevation;
+    
+    // Convert world coords to lat/lon using stored origin
+    // Origin is at (0,0) in world space, corresponding to center of elevation data
+    const centerLat = (elev.minLat + elev.maxLat) / 2;
+    const centerLon = (elev.minLon + elev.maxLon) / 2;
+    
+    const metersPerLat = 111132.92;
+    const metersPerLon = Math.cos(centerLat * Math.PI / 180) * 40075000 / 360;
+    
+    const lat = centerLat + (worldZ / metersPerLat);
+    const lon = centerLon + (worldX / metersPerLon);
+    
+    // Check bounds
+    if (lat < elev.minLat || lat > elev.maxLat ||
+        lon < elev.minLon || lon > elev.maxLon) {
+        return CONFIG.SEA_LEVEL;
+    }
+    
+    // Calculate grid position with fractional part for interpolation
+    const latRatio = (lat - elev.minLat) / (elev.maxLat - elev.minLat);
+    const lonRatio = (lon - elev.minLon) / (elev.maxLon - elev.minLon);
+    
+    const gridXf = lonRatio * (elev.width - 1);
+    const gridYf = latRatio * (elev.height - 1);
+    
+    // Integer grid positions
+    const x0 = Math.floor(gridXf);
+    const y0 = Math.floor(gridYf);
+    const x1 = Math.min(x0 + 1, elev.width - 1);
+    const y1 = Math.min(y0 + 1, elev.height - 1);
+    
+    // Fractional parts for interpolation
+    const fx = gridXf - x0;
+    const fy = gridYf - y0;
+    
+    // Get four corner elevations
+    const e00 = elev.data[y0 * elev.width + x0] || elev.minElevation || 560;
+    const e10 = elev.data[y0 * elev.width + x1] || elev.minElevation || 560;
+    const e01 = elev.data[y1 * elev.width + x0] || elev.minElevation || 560;
+    const e11 = elev.data[y1 * elev.width + x1] || elev.minElevation || 560;
+    
+    // Bilinear interpolation
+    const realElevation = 
+        e00 * (1 - fx) * (1 - fy) +
+        e10 * fx * (1 - fy) +
+        e01 * (1 - fx) * fy +
+        e11 * fx * fy;
+    
+    // Convert real-world elevation to game Y coordinate
+    // Normalize: subtract minimum elevation and add base level
+    const minElev = elev.minElevation || 550;
+    const gameY = CONFIG.SEA_LEVEL + (realElevation - minElev);
+    
+    return Math.floor(gameY);
+}
+
 
 function updateBlock(cx, cz, lx, ly, lz, blockType) {
     const key = `${cx},${cz}`;
@@ -114,8 +190,8 @@ function getChunkData(cx, cz, osmFeatures) {
 
     const data = new Uint8Array(CONFIG.CHUNK_SIZE * CONFIG.CHUNK_HEIGHT * CONFIG.CHUNK_SIZE);
     
-    // If we have OSM features, use city generation mode
-    if (osmFeatures && osmFeatures.length > 0) {
+    // If we have OSM features (even empty array, meaning we are in OSM mode), use city generation
+    if (osmFeatures) {
         generateCityChunk(data, cx, cz, osmFeatures);
     } else {
         generateProceduralChunk(data, cx, cz);
@@ -125,112 +201,423 @@ function getChunkData(cx, cz, osmFeatures) {
     return data;
 }
 
-function generateCityChunk(data, cx, cz, features) {
-    const groundY = 30;
-    
-    // 1. Fill base terrain (Flat)
-    for (let x = 0; x < CONFIG.CHUNK_SIZE; x++) {
-        for (let z = 0; z < CONFIG.CHUNK_SIZE; z++) {
-            for (let y = 0; y < CONFIG.CHUNK_HEIGHT; y++) {
-                const idx = getIndex(x, y, z);
-                if (y === 0) data[idx] = BLOCK_TYPES.BEDROCK;
-                else if (y < groundY) data[idx] = BLOCK_TYPES.DIRT;
-                else if (y === groundY) data[idx] = BLOCK_TYPES.GRASS;
-                else data[idx] = BLOCK_TYPES.AIR;
-            }
-        }
-    }
 
-    // 2. Rasterize Features
+function generateCityChunk(data, cx, cz, features) {
+    // Build heightmap using real elevation data
+    const heightMap = new Int16Array(CONFIG.CHUNK_SIZE * CONFIG.CHUNK_SIZE);
+    
     for (let x = 0; x < CONFIG.CHUNK_SIZE; x++) {
         for (let z = 0; z < CONFIG.CHUNK_SIZE; z++) {
             const wx = cx * CONFIG.CHUNK_SIZE + x;
             const wz = cz * CONFIG.CHUNK_SIZE + z;
-            const idxGround = getIndex(x, groundY, z);
+            heightMap[x + z * CONFIG.CHUNK_SIZE] = getElevationAt(wx, wz);
+        }
+    }
+    
+    // Pre-calculate building floor heights based on terrain
+    for (const f of features) {
+        if (f.type === 'building' && f.floorY === undefined) {
+            // Sample height at center of building
+            const centerX = (f.bounds.minX + f.bounds.maxX) / 2;
+            const centerZ = (f.bounds.minZ + f.bounds.maxZ) / 2;
+            f.floorY = getElevationAt(centerX, centerZ);
+        }
+    }
 
-            // Check features
-            // We prioritize: Building > Road > Water > Park
+    // 1. Fill base terrain with real elevation
+    for (let x = 0; x < CONFIG.CHUNK_SIZE; x++) {
+        for (let z = 0; z < CONFIG.CHUNK_SIZE; z++) {
+            const groundY = heightMap[x + z * CONFIG.CHUNK_SIZE];
             
-            let isBuilding = false;
-            let buildingHeight = 0;
-            let isRoad = false;
-            let isWater = false;
-            let isPark = false;
-
-            for (const f of features) {
-                // Quick bounding box check
-                if (wx < f.bounds.minX || wx > f.bounds.maxX || wz < f.bounds.minZ || wz > f.bounds.maxZ) continue;
-
-                if (f.type === 'road') {
-                    // Distance check to line segments
-                    if (isPointNearLineString(wx, wz, f.points, f.width / 2)) {
-                        isRoad = true;
-                    }
-                } else if (f.type === 'building') {
-                     if (isPointInPolygon(wx, wz, f.points)) {
-                         isBuilding = true;
-                         buildingHeight = Math.floor(f.height); // Height in meters approx blocks
-                     }
-                } else if (f.type === 'water') {
-                    if (isPointInPolygon(wx, wz, f.points)) {
-                        isWater = true;
-                    }
-                } else if (f.type === 'park') {
-                    if (isPointInPolygon(wx, wz, f.points)) {
-                        isPark = true;
-                    }
+            for (let y = 0; y < CONFIG.CHUNK_HEIGHT; y++) {
+                const idx = getIndex(x, y, z);
+                if (y === 0) {
+                    data[idx] = BLOCK_TYPES.BEDROCK;
+                } else if (y < groundY - 4) {
+                    data[idx] = BLOCK_TYPES.STONE;
+                } else if (y < groundY) {
+                    data[idx] = BLOCK_TYPES.DIRT;
+                } else if (y === groundY) {
+                    data[idx] = BLOCK_TYPES.GRASS;
+                } else {
+                    data[idx] = BLOCK_TYPES.AIR;
                 }
             }
+        }
+    }
 
-            // Apply to blocks
-            if (isBuilding) {
-                // Foundation
-                data[idxGround] = BLOCK_TYPES.CONCRETE;
-                
-                // Walls and floors
-                const roofY = Math.min(groundY + buildingHeight, CONFIG.CHUNK_HEIGHT - 1);
-                
-                for (let y = groundY + 1; y <= roofY; y++) {
-                    const idx = getIndex(x, y, z);
-                    
-                    if (y === roofY) {
-                         data[idx] = BLOCK_TYPES.ROOF;
+    // 2. Rasterize Features - Build a feature map first for priority handling
+    const featureMap = new Array(CONFIG.CHUNK_SIZE * CONFIG.CHUNK_SIZE);
+    
+    for (let x = 0; x < CONFIG.CHUNK_SIZE; x++) {
+        for (let z = 0; z < CONFIG.CHUNK_SIZE; z++) {
+            const wx = cx * CONFIG.CHUNK_SIZE + x;
+            const wz = cz * CONFIG.CHUNK_SIZE + z;
+            const mapIdx = x + z * CONFIG.CHUNK_SIZE;
+            
+            // Default: no feature
+            featureMap[mapIdx] = { type: 'none' };
+
+            // Check features - apply in priority order (later overwrites earlier)
+            for (const f of features) {
+                // Quick bounding box check with margin for effects (like beaches)
+                const margin = f.type === 'water' ? 4 : 1;
+                if (wx < f.bounds.minX - margin || wx > f.bounds.maxX + margin || 
+                    wz < f.bounds.minZ - margin || wz > f.bounds.maxZ + margin) continue;
+
+                if (f.type === 'residential' && isPointInPolygon(wx, wz, f.points)) {
+                    featureMap[mapIdx] = { type: 'residential' };
+                }
+                if (f.type === 'industrial' && isPointInPolygon(wx, wz, f.points)) {
+                    featureMap[mapIdx] = { type: 'industrial' };
+                }
+                if (f.type === 'commercial' && isPointInPolygon(wx, wz, f.points)) {
+                    featureMap[mapIdx] = { type: 'commercial' };
+                }
+                if (f.type === 'cemetery' && isPointInPolygon(wx, wz, f.points)) {
+                    featureMap[mapIdx] = { type: 'cemetery' };
+                }
+                if (f.type === 'sport' && isPointInPolygon(wx, wz, f.points)) {
+                    featureMap[mapIdx] = { type: 'sport' };
+                }
+                if (f.type === 'forest' && isPointInPolygon(wx, wz, f.points)) {
+                    featureMap[mapIdx] = { type: 'forest' };
+                }
+                if (f.type === 'park' && isPointInPolygon(wx, wz, f.points)) {
+                    featureMap[mapIdx] = { type: 'park' };
+                }
+                if (f.type === 'sand' && isPointInPolygon(wx, wz, f.points)) {
+                    featureMap[mapIdx] = { type: 'sand' };
+                }
+                if (f.type === 'water') {
+                    if (isPointInPolygon(wx, wz, f.points)) {
+                        featureMap[mapIdx] = { type: 'water' };
                     } else {
-                        // Simple window logic: every few blocks
-                        if ((x % 4 !== 0 && z % 4 !== 0) && (y % 4 !== 0)) {
-                             // Interior (optional, for now solid or empty?)
-                             // Let's make buildings solid for performance and simplicity
-                             // Or just walls? Point-in-polygon is true for interior too.
-                             // To make walls only, we need distance to edge. Expensive.
-                             // Let's make them "Office blocks" - Glass with concrete floors
-                             if (y % 4 === 0) data[idx] = BLOCK_TYPES.CONCRETE; // Floor
-                             else data[idx] = BLOCK_TYPES.GLASS;
-                        } else {
-                            data[idx] = BLOCK_TYPES.CONCRETE; // Pillars/Floors
+                        // Generate beach/sand border
+                        // Only if we are close enough (checked by bounds with margin)
+                        // and not overriding something more important
+                        const currentType = featureMap[mapIdx].type;
+                        if (currentType === 'none' || currentType === 'park' || currentType === 'forest') {
+                             const dist = getDistToPolygonOutline(wx, wz, f.points);
+                             if (dist < 3.5) {
+                                 featureMap[mapIdx] = { type: 'sand' };
+                             }
                         }
-                        
-                        // Override: if it's the outer shell (we don't know easily without edge check), 
-                        // but filling it solid is fine.
-                        // Actually, let's just make it BRICK or CONCRETE solid for now.
-                        // data[idx] = BLOCK_TYPES.BRICK;
                     }
                 }
-            } else if (isRoad) {
-                data[idxGround] = BLOCK_TYPES.ASPHALT;
-                // Clear above road
-                for (let y = groundY + 1; y < groundY + 5; y++) {
-                     data[getIndex(x, y, z)] = BLOCK_TYPES.AIR;
+                if (f.type === 'parking' && isPointInPolygon(wx, wz, f.points)) {
+                    featureMap[mapIdx] = { type: 'parking' };
                 }
-            } else if (isWater) {
-                // Carve down a bit?
-                data[getIndex(x, groundY, z)] = BLOCK_TYPES.WATER;
-                data[getIndex(x, groundY-1, z)] = BLOCK_TYPES.SAND;
-            } else if (isPark) {
-                data[idxGround] = BLOCK_TYPES.GRASS;
-                // Maybe add a tree?
-                if (Math.random() < 0.05) {
-                    placeTree(data, x, groundY + 1, z, 4, 2);
+                // Roads have higher priority
+                if (f.type === 'road') {
+                    // Calculate distance to road center line for sidewalks
+                    const dist = getDistToLineString(wx, wz, f.points);
+                    const roadHalfWidth = (f.width || 4) / 2;
+                    const sidewalkWidth = 1.5; // 1.5m sidewalk on each side
+                    
+                    if (dist < roadHalfWidth + sidewalkWidth) {
+                        featureMap[mapIdx] = { 
+                            type: 'road', 
+                            width: f.width || 4,
+                            dist: dist,
+                            isSidewalk: dist > roadHalfWidth
+                        };
+                    }
                 }
+                // Buildings have highest priority
+                if (f.type === 'building' && isPointInPolygon(wx, wz, f.points)) {
+                    let subtype = 'generic';
+                    if (f.tags) {
+                        if (f.tags.building && f.tags.building !== 'yes') subtype = f.tags.building;
+                        else if (f.tags.amenity) subtype = f.tags.amenity;
+                        else if (f.tags.landuse) subtype = f.tags.landuse;
+                    }
+                    
+                    featureMap[mapIdx] = { 
+                        type: 'building', 
+                        subtype: subtype,
+                        height: Math.floor(f.height || 8),
+                        floorY: f.floorY || heightMap[mapIdx],
+                        points: f.points
+                    };
+                }
+            }
+        }
+    }
+
+    // 3. Apply features to blocks
+    for (let x = 0; x < CONFIG.CHUNK_SIZE; x++) {
+        for (let z = 0; z < CONFIG.CHUNK_SIZE; z++) {
+            const wx = cx * CONFIG.CHUNK_SIZE + x;
+            const wz = cz * CONFIG.CHUNK_SIZE + z;
+            const mapIdx = x + z * CONFIG.CHUNK_SIZE;
+            const feature = featureMap[mapIdx];
+            const groundY = heightMap[mapIdx];
+
+            switch (feature.type) {
+                case 'building': {
+                    // Use minimum ground height for the entire building foundation to avoid floating parts
+                    // But here we process per column, so we just build up from groundY.
+                    // For better visuals, real buildings have a flat foundation level.
+                    // However, aligning that across chunks is complex without pre-processing.
+                    // We will stick to per-column logic but improve the facade.
+
+                    const h = feature.height;
+                    const isSkyscraper = h > 30;
+                    const isTall = h > 15;
+                    
+                    const floorY = feature.floorY || groundY;
+                    
+                    // Fill foundation if the terrain is lower than the building floor (prevent floating)
+                    if (groundY < floorY) {
+                         for (let y = groundY; y < floorY; y++) {
+                             data[getIndex(x, y, z)] = BLOCK_TYPES.CONCRETE;
+                         }
+                    }
+
+                    const baseHeight = Math.min(floorY + h, CONFIG.CHUNK_HEIGHT - 1);
+                    let roofY = baseHeight;
+
+                    // Slanted roofs for residential
+                    if ((feature.subtype === 'residential' || feature.subtype === 'apartments' || (!isTall && !isSkyscraper)) && feature.points) {
+                        const dist = getDistToPolygonOutline(wx, wz, feature.points);
+                        const extra = Math.min(Math.floor(dist), 4); // Cap slant at 4 blocks
+                        roofY = Math.min(baseHeight + extra, CONFIG.CHUNK_HEIGHT - 1);
+                    }
+                    
+                    // Choose material palette based on height/type
+                    let wallBlock = BLOCK_TYPES.CONCRETE;
+                    let glassBlock = BLOCK_TYPES.GLASS;
+                    let roofBlock = BLOCK_TYPES.ROOF;
+                    
+                    // Determine style based on subtype and height
+                    if (feature.subtype === 'apartments' || feature.subtype === 'residential') {
+                         wallBlock = BLOCK_TYPES.BRICK;
+                         glassBlock = BLOCK_TYPES.GLASS;
+                         roofBlock = BLOCK_TYPES.ROOF;
+                    } else if (feature.subtype === 'commercial' || feature.subtype === 'office') {
+                         wallBlock = BLOCK_TYPES.CONCRETE;
+                         glassBlock = BLOCK_TYPES.GLASS;
+                         roofBlock = BLOCK_TYPES.CONCRETE;
+                    } else if (feature.subtype === 'industrial') {
+                         wallBlock = BLOCK_TYPES.STONE; // Use stone/cobble for industrial look
+                         glassBlock = BLOCK_TYPES.IRON_ORE; // Grates/Metal look
+                         roofBlock = BLOCK_TYPES.STONE;
+                    }
+
+                    // Height overrides for skyscrapers
+                    if (isSkyscraper) {
+                        wallBlock = BLOCK_TYPES.CONCRETE;
+                        glassBlock = BLOCK_TYPES.GLASS;
+                        roofBlock = BLOCK_TYPES.CONCRETE;
+                    } else if (!isTall && feature.subtype === 'generic') {
+                         // Default small house
+                         wallBlock = BLOCK_TYPES.BRICK;
+                         glassBlock = BLOCK_TYPES.GLASS;
+                         roofBlock = BLOCK_TYPES.ROOF;
+                    }
+
+                    // Building walls and interior
+                    for (let y = floorY; y <= roofY; y++) {
+                        const idx = getIndex(x, y, z);
+                        
+                        if (y >= baseHeight) {
+                            // Rooftop features (slanted part or flat top)
+                            data[idx] = roofBlock;
+                        } else {
+                            // Procedural Facade Generation
+                            // Use world coordinates for consistent patterns across chunks
+                            
+                            // Style 1: Residential / Apartments
+                            if (feature.subtype === 'apartments' || feature.subtype === 'residential' || (!isTall && !isSkyscraper)) {
+                                const isFrame = (wx % 4 === 0) || (wz % 4 === 0) || ((y - floorY) % 3 === 0);
+                                data[idx] = isFrame ? wallBlock : glassBlock;
+                            } 
+                            // Style 2: Industrial
+                            else if (feature.subtype === 'industrial') {
+                                // Fewer windows, more solid
+                                const isWindow = (wx % 6 === 2) && (wz % 6 === 2) && ((y - floorY) % 4 === 2);
+                                data[idx] = isWindow ? glassBlock : wallBlock;
+                            }
+                            // Style 3: Commercial / Office (Vertical lines)
+                            else if (!isSkyscraper) {
+                                const isFrame = (wx % 3 === 0) || (wz % 3 === 0);
+                                // Horizontal bands every few floors
+                                const isBand = ((y - floorY) % 4 === 0);
+                                data[idx] = (isFrame || isBand) ? wallBlock : glassBlock;
+                            }
+                            // Style 4: Skyscraper (All glass with frame)
+                            else {
+                                // Mostly glass
+                                const isFrame = (wx % 5 === 0) || (wz % 5 === 0) || ((y - floorY) % 5 === 0);
+                                data[idx] = isFrame ? wallBlock : glassBlock;
+                            }
+                        }
+                    }
+                    
+                    // Clear above roof
+                    for (let y = roofY + 1; y < Math.min(roofY + 10, CONFIG.CHUNK_HEIGHT); y++) {
+                        data[getIndex(x, y, z)] = BLOCK_TYPES.AIR;
+                    }
+                    break;
+                }
+                
+                case 'road': {
+                    // Distinguish between road surface and sidewalk
+                    if (feature.isSidewalk) {
+                        data[getIndex(x, groundY, z)] = BLOCK_TYPES.STONE; // Sidewalk
+                        data[getIndex(x, groundY - 1, z)] = BLOCK_TYPES.COBBLESTONE;
+                        
+                        // Place Lamp posts periodically on sidewalk
+                        // Hash coordinate to decide lamp placement (every ~20 blocks)
+                        const lampHash = Math.abs((wx * 73856093) ^ (wz * 19349663));
+                        if ((lampHash % 400) < 5) { // Approx 1 in 80 chance per block, but we want spacing
+                             // Better: Grid aligned
+                             if ((wx % 20 === 0 && wz % 20 !== 0) || (wz % 20 === 0 && wx % 20 !== 0)) {
+                                 // Check density to avoid clustering
+                                 if ((lampHash % 10) < 3) {
+                                     placeLamp(data, x, groundY + 1, z);
+                                 }
+                             }
+                        }
+                    } else {
+                        // Road surface
+                        data[getIndex(x, groundY, z)] = BLOCK_TYPES.ASPHALT;
+                        data[getIndex(x, groundY - 1, z)] = BLOCK_TYPES.COBBLESTONE;
+                        
+                        // Lane markings
+                        // If near 0 distance (center), maybe lighter block?
+                        // if (feature.dist < 0.3) data[getIndex(x, groundY, z)] = BLOCK_TYPES.STONE; 
+                    }
+                    
+                    // Clear above road to remove trees/grass (careful not to remove lamps)
+                    for (let y = groundY + 1; y < groundY + 8; y++) {
+                        const idx = getIndex(x, y, z);
+                        const current = data[idx];
+                        // Don't remove our own props (Lamp, Pole/Cobblestone)
+                        if (current !== BLOCK_TYPES.LAMP && current !== BLOCK_TYPES.COBBLESTONE) {
+                            if (y < CONFIG.CHUNK_HEIGHT) {
+                                data[idx] = BLOCK_TYPES.AIR;
+                            }
+                        }
+                    }
+                    break;
+                }
+                
+                case 'parking': {
+                    data[getIndex(x, groundY, z)] = BLOCK_TYPES.ASPHALT;
+                    data[getIndex(x, groundY - 1, z)] = BLOCK_TYPES.COBBLESTONE;
+                     // Clear above
+                     for (let y = groundY + 1; y < groundY + 6; y++) {
+                        if (y < CONFIG.CHUNK_HEIGHT) {
+                            data[getIndex(x, y, z)] = BLOCK_TYPES.AIR;
+                        }
+                    }
+                    break;
+                }
+                
+                case 'water': {
+                    // Dig down for water - Make it 3 blocks deep for rivers/lakes
+                    // Water level should ideally be flat for a single body, but following terrain is safer for now
+                    const depth = 3;
+                    for (let d = 0; d < depth; d++) {
+                        const y = groundY - d;
+                        if (y > 0) {
+                            data[getIndex(x, y, z)] = BLOCK_TYPES.WATER;
+                        }
+                    }
+                    // River bed
+                    const bedY = groundY - depth;
+                    if (bedY > 0) {
+                        data[getIndex(x, bedY, z)] = BLOCK_TYPES.SAND; // Sand bottom
+                        data[getIndex(x, bedY - 1, z)] = BLOCK_TYPES.DIRT;
+                    }
+
+                    // Clear above water (no floating trees)
+                    for (let y = groundY + 1; y < groundY + 10; y++) {
+                         if (y < CONFIG.CHUNK_HEIGHT) {
+                            data[getIndex(x, y, z)] = BLOCK_TYPES.AIR;
+                        }
+                    }
+                    break;
+                }
+                
+                case 'park': {
+                    data[getIndex(x, groundY, z)] = BLOCK_TYPES.GRASS;
+                    // Trees and flowers with deterministic randomness
+                    const hash = Math.abs((wx * 374761393 + wz * 668265263) ^ CONFIG.SEED);
+                    const rand = (hash % 1000) / 1000;
+                    if (rand < 0.02) {
+                        placeTreeSmart(data, x, groundY + 1, z, 4 + (hash % 2), 2);
+                    } else if (rand < 0.08) {
+                        const flower = (hash % 2 === 0) ? BLOCK_TYPES.RED_FLOWER : BLOCK_TYPES.YELLOW_FLOWER;
+                        setBlockSafe(data, x, groundY + 1, z, flower);
+                    }
+                    break;
+                }
+                
+                case 'forest': {
+                    data[getIndex(x, groundY, z)] = BLOCK_TYPES.GRASS;
+                    const hash = Math.abs((wx * 374761393 + wz * 668265263) ^ CONFIG.SEED);
+                    const rand = (hash % 1000) / 1000;
+                    if (rand < 0.06) {
+                        placeTreeSmart(data, x, groundY + 1, z, 4 + (hash % 3), 2);
+                    }
+                    break;
+                }
+                
+                case 'sand': {
+                    data[getIndex(x, groundY, z)] = BLOCK_TYPES.SAND;
+                    data[getIndex(x, groundY - 1, z)] = BLOCK_TYPES.SANDSTONE;
+                    break;
+                }
+                
+                case 'residential': {
+                    data[getIndex(x, groundY, z)] = BLOCK_TYPES.GRASS_RESIDENTIAL;
+                    const hash = Math.abs((wx * 374761393 + wz * 668265263) ^ CONFIG.SEED);
+                    if ((hash % 100) < 1) {
+                        placeTreeSmart(data, x, groundY + 1, z, 3, 1);
+                    }
+                    break;
+                }
+                
+                case 'commercial': {
+                    data[getIndex(x, groundY, z)] = BLOCK_TYPES.GROUND_COMMERCIAL;
+                    break;
+                }
+                
+                case 'industrial': {
+                    data[getIndex(x, groundY, z)] = BLOCK_TYPES.GROUND_INDUSTRIAL;
+                    break;
+                }
+                
+                case 'cemetery': {
+                    data[getIndex(x, groundY, z)] = BLOCK_TYPES.GROUND_CEMETERY;
+                    break;
+                }
+                
+                case 'sport': {
+                    data[getIndex(x, groundY, z)] = BLOCK_TYPES.GROUND_SPORT;
+                    break;
+                }
+                
+                default:
+                    // Default terrain (Grass) with procedural vegetation
+                    // Use PLAINS biome logic for open city areas to fill empty spaces
+                    const veg = getVegetation(wx, wz, 'PLAINS');
+                    if (veg) {
+                        if (veg.type === 'TREE') {
+                             // Use safe placement to avoid overwriting buildings
+                             placeTreeSmart(data, x, groundY + 1, z, veg.height, 2);
+                        } else if (veg.type === 'TALL_GRASS') {
+                             setBlockSafe(data, x, groundY + 1, z, BLOCK_TYPES.TALL_GRASS);
+                        } else if (veg.type === 'RED_FLOWER') {
+                             setBlockSafe(data, x, groundY + 1, z, BLOCK_TYPES.RED_FLOWER);
+                        } else if (veg.type === 'YELLOW_FLOWER') {
+                             setBlockSafe(data, x, groundY + 1, z, BLOCK_TYPES.YELLOW_FLOWER);
+                        }
+                    }
+                    break;
             }
         }
     }
@@ -475,8 +862,8 @@ function getBlock(data, x, y, z) {
     return data[getIndex(x, y, z)];
 }
 
-function generateChunkMesh(cx, cz, modifications) {
-    const currentChunk = getChunkData(cx, cz);
+function generateChunkMesh(cx, cz, modifications, osmFeatures) {
+    const currentChunk = getChunkData(cx, cz, osmFeatures);
     
     // Apply modifications
     if (modifications) {
@@ -487,10 +874,10 @@ function generateChunkMesh(cx, cz, modifications) {
     
     // Neighbors for boundary checks
     const neighbors = {
-        xPos: getChunkData(cx + 1, cz),
-        xNeg: getChunkData(cx - 1, cz),
-        zPos: getChunkData(cx, cz + 1),
-        zNeg: getChunkData(cx, cz - 1)
+        xPos: getChunkData(cx + 1, cz, osmFeatures),
+        xNeg: getChunkData(cx - 1, cz, osmFeatures),
+        zPos: getChunkData(cx, cz + 1, osmFeatures),
+        zNeg: getChunkData(cx, cz - 1, osmFeatures)
     };
 
     // Helper to get block type
@@ -877,4 +1264,61 @@ function addCrossGeometry(x, y, z, positions, normals, uvs, colors, indices, col
     const idx2 = idx + 4;
     indices.push(idx2, idx2 + 1, idx2 + 2, idx2, idx2 + 2, idx2 + 3);
     indices.push(idx2, idx2 + 2, idx2 + 1, idx2, idx2 + 3, idx2 + 2); // Back face
+}
+
+function getDistToLineString(px, pz, points) {
+    let minDistSq = Infinity;
+    for (let i = 0; i < points.length - 1; i++) {
+        const p1 = points[i];
+        const p2 = points[i+1];
+        const dSq = distToSegmentSquared(px, pz, p1.x, p1.z, p2.x, p2.z);
+        if (dSq < minDistSq) minDistSq = dSq;
+    }
+    return Math.sqrt(minDistSq);
+}
+
+function placeLamp(data, x, y, z) {
+    // Simple lamp post
+    if (y + 3 >= CONFIG.CHUNK_HEIGHT) return;
+    
+    // Pole
+    setBlockSafe(data, x, y, z, BLOCK_TYPES.COBBLESTONE); 
+    setBlockSafe(data, x, y+1, z, BLOCK_TYPES.COBBLESTONE);
+    setBlockSafe(data, x, y+2, z, BLOCK_TYPES.COBBLESTONE);
+    // Light
+    setBlockSafe(data, x, y+3, z, BLOCK_TYPES.LAMP);
+}
+
+function getDistToPolygonOutline(x, z, poly) {
+    let minDistSq = Infinity;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const p1 = poly[i];
+        const p2 = poly[j];
+        const dSq = distToSegmentSquared(x, z, p1.x, p1.z, p2.x, p2.z);
+        if (dSq < minDistSq) minDistSq = dSq;
+    }
+    return Math.sqrt(minDistSq);
+}
+
+function placeTreeSmart(data, rootX, rootY, rootZ, trunkHeight, radius) {
+    // Check if root position is valid (Air or small plant) within bounds
+    if (rootX < 0 || rootX >= CONFIG.CHUNK_SIZE || rootZ < 0 || rootZ >= CONFIG.CHUNK_SIZE || rootY < 0 || rootY >= CONFIG.CHUNK_HEIGHT) return;
+    
+    const rootIdx = getIndex(rootX, rootY, rootZ);
+    const current = data[rootIdx];
+    
+    // Only place on Air, Foliage, or Snow/Carpet if we had it. 
+    // Essentially, don't grow inside Stone, Wood, Concrete, etc.
+    if (current !== BLOCK_TYPES.AIR && !isFoliage(current)) return;
+
+    // Check space above for trunk to ensure we don't grow through a bridge or overhang
+    for (let y = 0; y < trunkHeight; y++) {
+         if (rootY + y >= CONFIG.CHUNK_HEIGHT) return;
+         const idx = getIndex(rootX, rootY + y, rootZ);
+         const blk = data[idx];
+         if (blk !== BLOCK_TYPES.AIR && !isFoliage(blk)) return; // Something is in the way
+    }
+
+    // Place tree
+    placeTree(data, rootX, rootY, rootZ, trunkHeight, radius);
 }

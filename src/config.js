@@ -36,7 +36,15 @@ export const BLOCK_TYPES = {
     ASPHALT: 23,
     BRICK: 24,
     GLASS: 25,
-    ROOF: 26
+    ROOF: 26,
+    // Landuse Ground Types
+    GRASS_RESIDENTIAL: 27,
+    GROUND_COMMERCIAL: 28,
+    GROUND_INDUSTRIAL: 29,
+    GROUND_CEMETERY: 30,
+    GROUND_SPORT: 31,
+    // Props
+    LAMP: 32
 };
 
 // Colors for vertex coloring (R, G, B)
@@ -64,10 +72,18 @@ export const BLOCK_COLORS = {
     [BLOCK_TYPES.GOLD_ORE]: [0.85, 0.75, 0.3],
     // City Colors
     [BLOCK_TYPES.CONCRETE]: [0.7, 0.7, 0.7],
-    [BLOCK_TYPES.ASPHALT]: [0.2, 0.2, 0.2],
+    [BLOCK_TYPES.ASPHALT]: [0.15, 0.15, 0.18], // Darker asphalt
     [BLOCK_TYPES.BRICK]: [0.6, 0.3, 0.2],
-    [BLOCK_TYPES.GLASS]: [0.8, 0.9, 1.0],
-    [BLOCK_TYPES.ROOF]: [0.3, 0.2, 0.2]
+    [BLOCK_TYPES.GLASS]: [0.6, 0.8, 1.0], // More blueish
+    [BLOCK_TYPES.ROOF]: [0.4, 0.2, 0.15],
+    // Landuse Colors
+    [BLOCK_TYPES.GRASS_RESIDENTIAL]: [0.4, 0.55, 0.35], // Manicured grass
+    [BLOCK_TYPES.GROUND_COMMERCIAL]: [0.65, 0.65, 0.67], // Paved/Urban
+    [BLOCK_TYPES.GROUND_INDUSTRIAL]: [0.5, 0.45, 0.45], // Dirty concrete
+    [BLOCK_TYPES.GROUND_CEMETERY]: [0.3, 0.45, 0.3], // Dark Green
+    [BLOCK_TYPES.GROUND_SPORT]: [0.8, 0.4, 0.3], // Clay/Track color
+    // Props
+    [BLOCK_TYPES.LAMP]: [1.0, 0.9, 0.6] // Warm light
 };
 
 export const BIOME_COLORS = {

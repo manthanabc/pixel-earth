@@ -218,8 +218,13 @@ class World {
 
         // Get OSM Features if available
         let osmFeatures = null;
+        let elevationData = null;
         if (osmSystem && osmSystem.isLoaded) {
             osmFeatures = osmSystem.getFeaturesInChunk(x, z, CONFIG.CHUNK_SIZE);
+            // Pass elevation data if available
+            if (osmSystem.elevation) {
+                elevationData = osmSystem.elevation;
+            }
         }
         
         this.getWorker().postMessage({
@@ -227,7 +232,8 @@ class World {
             x: x,
             z: z,
             modifications: modifications,
-            osmFeatures: osmFeatures
+            osmFeatures: osmFeatures,
+            elevationData: elevationData
         });
     }
 

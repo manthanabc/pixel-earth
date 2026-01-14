@@ -61,10 +61,22 @@ export class OSMAPI {
             [out:json][timeout:25];
             (
               way["building"](${minLat},${minLon},${maxLat},${maxLon});
-              way["highway"](${minLat},${minLon},${maxLat},${maxLon});
-              way["natural"="water"](${minLat},${minLon},${maxLat},${maxLon});
-              way["leisure"="park"](${minLat},${minLon},${maxLat},${maxLon});
               relation["building"](${minLat},${minLon},${maxLat},${maxLon});
+              
+              way["highway"](${minLat},${minLon},${maxLat},${maxLon});
+              
+              way["natural"="water"](${minLat},${minLon},${maxLat},${maxLon});
+              relation["natural"="water"](${minLat},${minLon},${maxLat},${maxLon});
+              
+              way["leisure"="park"](${minLat},${minLon},${maxLat},${maxLon});
+              relation["leisure"="park"](${minLat},${minLon},${maxLat},${maxLon});
+              
+              way["landuse"](${minLat},${minLon},${maxLat},${maxLon});
+              relation["landuse"](${minLat},${minLon},${maxLat},${maxLon});
+              
+              way["natural"="sand"](${minLat},${minLon},${maxLat},${maxLon});
+              way["natural"="wood"](${minLat},${minLon},${maxLat},${maxLon});
+              way["natural"="scrub"](${minLat},${minLon},${maxLat},${maxLon});
             );
             (._;>;);
             out body;
