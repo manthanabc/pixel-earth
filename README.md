@@ -1,65 +1,104 @@
-# MCEarth - Voxel World Game
+# MCEarth 🌍
 
-A performant Minecraft-like voxel game built with Babylon.js for the web.
+A performant, real-world scale voxel engine built with **Babylon.js**. MCEarth combines the mechanics of Minecraft with real-world data from OpenStreetMap (OSM) to let you explore and build anywhere on Earth.
 
-## Features
+![Version](https://img.shields.io/badge/version-1.0.0-blue.svg)
+![License](https://img.shields.io/badge/license-MIT-green.svg)
 
-- **Procedural Terrain Generation**: Uses simplex noise for natural-looking terrain with multiple biomes
-- **Realistic Materials**: PBR materials for earth-like appearance
-- **Clean Minimal Textures**: Procedurally generated textures
-- **HDR Skybox**: Realistic environment with HDR lighting
-- **Chunk System**: Efficient world loading with instanced meshes
-- **First-Person Controller**: Smooth movement with collision detection
-- **Block Interaction**: Place and break blocks
-- **Multiple Biomes**: Plains, forests, and deserts
-- **Tree Types**: Oak and pine trees
+## ✨ Features
 
-## Controls
+### 🗺️ Real-World Integration
+*   **OpenStreetMap (OSM) Streaming**: Live streams building footprints, roads, parks, and water bodies from Overpass API.
+*   **Real Elevation Data**: Fetches terrain height from open-elevation APIs to generate accurate landscapes.
+*   **Procedural Hybrid**: Seamlessly blends real-world data with procedural generation for missing areas, creating vast mountains and rolling hills where data is sparse.
+*   **Optimized Data Pipeline**: Uses optimized `out geom` queries and parallel fetching to load city data with minimal bandwidth.
 
-- **WASD** - Move
-- **Space** - Jump
-- **Shift** - Sprint
-- **Left Click** - Break block
-- **Right Click** - Place block
-- **1-9** - Select block type
-- **ESC** - Release mouse
+### 🎮 Voxel Engine
+*   **High Performance**: Multi-threaded chunk generation using Web Workers.
+*   **Advanced Rendering**: Instanced meshes, frustum culling, and occlusion culling for stable FPS.
+*   **Dynamic World**: Day/Night cycle, procedural clouds, and weather systems.
+*   **Physics & Interaction**: smooth first-person controller, collision detection, and block placement/destruction.
+*   **PBR Materials**: Physically based rendering for realistic lighting and textures.
 
-## Installation
+## 🚀 Getting Started
+
+### Prerequisites
+*   Node.js (v16 or higher)
+*   npm or yarn
+
+### Installation
+
+1.  Clone the repository:
+    ```bash
+    git clone https://github.com/manthanabc/Mcearth.git
+    cd Mcearth
+    ```
+
+2.  Install dependencies:
+    ```bash
+    npm install
+    ```
+
+3.  Start the development server:
+    ```bash
+    npm run dev
+    ```
+
+4.  Open your browser at `http://localhost:5173`
+
+## 🕹️ Controls
+
+| Key | Action |
+| --- | --- |
+| **W, A, S, D** | Move |
+| **Space** | Jump |
+| **Shift** | Sprint |
+| **Left Click** | Break Block |
+| **Right Click** | Place Block |
+| **1-9** | Select Block Type |
+| **ESC** | Release Mouse Cursor |
+
+## 🌍 Exploring the World
+
+You can teleport to any location on Earth using URL parameters.
+
+**Examples:**
+*   **Pune, India (Default)**: `http://localhost:5173/`
+*   **New York**: `http://localhost:5173/?lat=40.7128&lon=-74.0060`
+*   **London**: `http://localhost:5173/?lat=51.5074&lon=-0.1278`
+*   **Tokyo**: `http://localhost:5173/?lat=35.6762&lon=139.6503`
+
+### Offline Data (Prefetching)
+To reduce API calls during development, you can prefetch an area:
 
 ```bash
-npm install
+# Downloads data for a specific location to public/data/
+node scripts/prefetch_osm.js --name mycity --lat 40.7128 --lon -74.0060 --radius 0.01
 ```
 
-## Development
+Then load it with `?city=mycity`.
 
-```bash
-npm run dev
-```
+## 🛠️ Tech Stack
 
-## Build
+*   **Engine**: [Babylon.js](https://www.babylonjs.com/) 7.x
+*   **Build Tool**: [Vite](https://vitejs.dev/)
+*   **Physics**: Havok Physics
+*   **Data Sources**: 
+    *   [Overpass API](https://overpass-api.de/) (OSM)
+    *   [Open-Elevation](https://open-elevation.com/)
+    *   [Nominatim](https://nominatim.org/) (Geocoding)
+*   **Noise**: Simplex Noise (Procedural Terrain)
 
-```bash
-npm run build
-```
+## 🤝 Contributing
 
-## Tech Stack
+Contributions are welcome! Please feel free to submit a Pull Request.
 
-- Babylon.js 7.x - 3D engine
-- Simplex Noise - Terrain generation
-- Vite - Build tool
-- PBR Materials - Realistic rendering
-- Instanced Meshes - Performance optimization
+1.  Fork the project
+2.  Create your feature branch (`git checkout -b feature/AmazingFeature`)
+3.  Commit your changes (`git commit -m 'Add some AmazingFeature'`)
+4.  Push to the branch (`git push origin feature/AmazingFeature`)
+5.  Open a Pull Request
 
-## Performance
+## 📄 License
 
-The game uses several optimization techniques:
-
-- Chunk-based world loading
-- Instanced meshes for blocks
-- Frustum culling
-- Occlusion culling (block visibility check)
-- Efficient raycasting
-
-## License
-
-MIT
+Distributed under the MIT License. See `LICENSE` for more information.

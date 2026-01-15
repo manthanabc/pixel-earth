@@ -1,6 +1,7 @@
 import { OSMAPI } from './api.js';
 import { CoordinateSystem } from './coordinates.js';
 import { OSMParser } from './parser.js';
+import { calculateHeight } from '../../terrainGen.js';
 
 export class OSMSystem {
     constructor() {
@@ -177,7 +178,7 @@ export class OSMSystem {
 
             // Define larger grid size (0.01 degrees ~ 1100m) to reduce requests
             const gridSize = 0.01;
-            const radius = 0; // Only fetch the current tile (1 tile instead of 9)
+            const radius = 1; // Fetch 3x3 area (1 neighbor in each direction) to ensure seamless view
 
             const centerLatGrid = Math.floor(centerGeo.lat / gridSize);
             const centerLonGrid = Math.floor(centerGeo.lon / gridSize);
@@ -198,15 +199,25 @@ export class OSMSystem {
                         const maxLat = (latGrid + 1) * gridSize;
                         const maxLon = (lonGrid + 1) * gridSize;
 
-                        tilesToFetch.push({ key, minLat, minLon, maxLat, maxLon });
+                        tilesToFetch.push({ key, minLat, minLon, maxLat, maxLon, dist: i*i + j*j });
                     }
                 }
             }
 
-            // Fetch tiles sequentially to avoid rate limiting
-            for (const tile of tilesToFetch) {
-                console.log(`Streaming OSM tile ${tile.key}...`);
-                await this.fetchTile(tile.key, tile.minLat, tile.minLon, tile.maxLat, tile.maxLon);
+            // Prioritize center tiles
+            tilesToFetch.sort((a, b) => a.dist - b.dist);
+
+            // Fetch tiles in parallel blocks of 2 to speed up but not overwhelm
+            // Or just sequential is fine if data is small now.
+            // With 'out geom', response is much faster.
+            
+            const batchSize = 3; // Increased parallel batch size
+            for (let i = 0; i < tilesToFetch.length; i += batchSize) {
+                const batch = tilesToFetch.slice(i, i + batchSize);
+                await Promise.all(batch.map(tile => {
+                    console.log(`Streaming OSM tile ${tile.key}...`);
+                    return this.fetchTile(tile.key, tile.minLat, tile.minLon, tile.maxLat, tile.maxLon);
+                }));
             }
 
         } catch (e) {
@@ -459,7 +470,9 @@ export class OSMSystem {
             }
         }
 
-        return 30; // Default sea level if no elevation data
+        // Fallback to procedural terrain if no real data is available
+        // This ensures the world looks good even without OSM elevation
+        return calculateHeight(worldX, worldZ);
     }
     
     getInterpolatedElevationFromGrid(lat, lon, grid, baseElev) {

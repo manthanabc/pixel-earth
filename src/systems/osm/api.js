@@ -11,7 +11,7 @@ export class OSMAPI {
         // Rate limiting
         this.requestQueue = [];
         this.isProcessingQueue = false;
-        this.minRequestInterval = 1000; // 1.0 second (Optimized)
+        this.minRequestInterval = 200; // Reduced from 1000ms to 200ms for faster loading with lightweight requests
         this.lastRequestTime = 0;
     }
 
@@ -73,13 +73,17 @@ export class OSMAPI {
               
               way["landuse"](${minLat},${minLon},${maxLat},${maxLon});
               relation["landuse"](${minLat},${minLon},${maxLat},${maxLon});
+
+              way["amenity"](${minLat},${minLon},${maxLat},${maxLon});
+              way["shop"](${minLat},${minLon},${maxLat},${maxLon});
+              way["office"](${minLat},${minLon},${maxLat},${maxLon});
+              way["tourism"](${minLat},${minLon},${maxLat},${maxLon});
               
               way["natural"="sand"](${minLat},${minLon},${maxLat},${maxLon});
               way["natural"="wood"](${minLat},${minLon},${maxLat},${maxLon});
               way["natural"="scrub"](${minLat},${minLon},${maxLat},${maxLon});
             );
-            (._;>;);
-            out body;
+            out geom;
         `;
 
         let lastError;

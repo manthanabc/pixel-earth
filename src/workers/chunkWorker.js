@@ -170,11 +170,23 @@ function generateCityChunk(data, cx, cz, features, regionHeightMap, centerCX, ce
             }
         } else {
             // Fallback if out of bounds (should not happen for immediate neighbors)
-             for (let i = 0; i < heightMap.length; i++) heightMap[i] = CONFIG.SEA_LEVEL;
+            for (let x = 0; x < CONFIG.CHUNK_SIZE; x++) {
+                for (let z = 0; z < CONFIG.CHUNK_SIZE; z++) {
+                    const wx = (cx * CONFIG.CHUNK_SIZE) + x;
+                    const wz = (cz * CONFIG.CHUNK_SIZE) + z;
+                    heightMap[x + z * CONFIG.CHUNK_SIZE] = calculateHeight(wx, wz);
+                }
+            }
         }
     } else {
          // Fallback if no map provided
-         for (let i = 0; i < heightMap.length; i++) heightMap[i] = CONFIG.SEA_LEVEL;
+         for (let x = 0; x < CONFIG.CHUNK_SIZE; x++) {
+            for (let z = 0; z < CONFIG.CHUNK_SIZE; z++) {
+                const wx = (cx * CONFIG.CHUNK_SIZE) + x;
+                const wz = (cz * CONFIG.CHUNK_SIZE) + z;
+                heightMap[x + z * CONFIG.CHUNK_SIZE] = calculateHeight(wx, wz);
+            }
+        }
     }
     
     // Pre-calculate building floor heights based on terrain

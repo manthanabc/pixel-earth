@@ -13,26 +13,35 @@ export class OSMParser {
             return features;
         }
         
-        // First pass: Index nodes
-        for (const el of data.elements) {
-            if (el.type === 'node') {
-                nodes.set(el.id, { lat: el.lat, lon: el.lon });
-            }
-        }
+        // Helper to process geometry points
+        const processPoints = (geometry) => {
+            if (!geometry) return null;
+            return geometry.map(pt => {
+                return this.coordinateSystem.toWorld(pt.lat, pt.lon);
+            }).filter(p => p !== null);
+        };
 
-        // Second pass: Process ways
+        // Process elements (Ways and Relations)
         for (const el of data.elements) {
-            if (el.type === 'way' && el.nodes) {
-                // Skip elements without tags
+            if (el.type === 'way' || el.type === 'relation') {
                 if (!el.tags) continue;
-                
-                const points = el.nodes.map(id => {
-                    const n = nodes.get(id);
-                    if (!n) return null;
-                    return this.coordinateSystem.toWorld(n.lat, n.lon);
-                }).filter(p => p !== null);
 
-                if (points.length < 2) continue;
+                let points = null;
+
+                // Handle 'out geom' format
+                if (el.geometry) {
+                    points = processPoints(el.geometry);
+                } 
+                // Fallback for old format (nodes) - mainly for backward compatibility if needed
+                else if (el.nodes && nodes.size > 0) {
+                     points = el.nodes.map(id => {
+                        const n = nodes.get(id);
+                        if (!n) return null;
+                        return this.coordinateSystem.toWorld(n.lat, n.lon);
+                    }).filter(p => p !== null);
+                }
+
+                if (!points || points.length < 2) continue;
 
                 let type = 'unknown';
                 let subtype = null;
@@ -48,11 +57,11 @@ export class OSMParser {
                     } else if (el.tags.amenity) {
                         subtype = el.tags.amenity; // school, hospital, parking, etc.
                     } else if (el.tags.office) {
-                        subtype = 'office';
+                        subtype = el.tags.office; // 'it', 'government', etc.
                     } else if (el.tags.shop) {
-                        subtype = 'commercial';
+                        subtype = el.tags.shop; // 'supermarket', 'clothes', etc.
                     } else if (el.tags.tourism) {
-                        subtype = 'hotel'; // hotel, museum, etc.
+                        subtype = el.tags.tourism; // 'hotel', 'museum', 'attraction'
                     } else if (el.tags.landuse) {
                         subtype = el.tags.landuse;
                     }
@@ -107,8 +116,13 @@ export class OSMParser {
                     type = 'cemetery';
                 } else if (el.tags.amenity === 'parking') {
                     type = 'parking';
-                } else if (el.tags.amenity === 'school' || el.tags.amenity === 'university' || el.tags.amenity === 'college' || el.tags.amenity === 'hospital') {
-                    type = 'commercial'; // Treat as commercial/civic for now
+                } else if (el.tags.tourism === 'attraction' || el.tags.tourism === 'museum' || el.tags.tourism === 'zoo') {
+                     type = 'commercial'; // Treat as commercial area
+                     subtype = el.tags.tourism;
+                } else if (el.tags.amenity) {
+                    // Generic amenity handling for areas (schools, hospitals, etc)
+                    type = 'commercial';
+                    subtype = el.tags.amenity;
                 } else if (el.tags.leisure === 'garden' || el.tags.leisure === 'playground') {
                     type = 'park';
                 } else if (el.tags.leisure === 'pitch' || el.tags.leisure === 'stadium' || el.tags.leisure === 'sports_centre') {

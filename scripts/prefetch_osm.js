@@ -53,12 +53,12 @@ async function fetchOSMData() {
           way["amenity"](${minLat},${minLon},${maxLat},${maxLon});
           way["shop"](${minLat},${minLon},${maxLat},${maxLon});
           way["office"](${minLat},${minLon},${maxLat},${maxLon});
+          way["tourism"](${minLat},${minLon},${maxLat},${maxLon});
           way["natural"="sand"](${minLat},${minLon},${maxLat},${maxLon});
           way["natural"="wood"](${minLat},${minLon},${maxLat},${maxLon});
           way["natural"="scrub"](${minLat},${minLon},${maxLat},${maxLon});
         );
-        (._;>;);
-        out body;
+        out geom;
     `;
     
     const response = await fetch(OVERPASS_URL, {

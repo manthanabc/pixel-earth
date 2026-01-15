@@ -24,6 +24,14 @@ export class Minimap {
             building_industrial: '#6e6e6e',  // Dark stone
             building_retail: '#d4b483',      // Tan/Beige
             
+            // specific materials
+            material_brick: '#994d33',
+            material_plaster: '#e6e0d1',
+            material_metal: '#a6b3bf',
+            material_glass: '#99ccff',
+            material_wood: '#a67c52',
+            material_stone: '#808080',
+
             road: '#262630',          // Asphalt dark
             water: '#3380cc',         // Blue water
             park: '#59a659',          // Grass green
@@ -107,7 +115,15 @@ export class Minimap {
                                 ctx.fillStyle = this.colors.water;
                                 break;
                             case 'building':
-                                if (f.subtype === 'apartments' || f.subtype === 'residential' || f.subtype === 'house') {
+                                // Prioritize explicit material
+                                if (f.material === 'brick') ctx.fillStyle = this.colors.material_brick;
+                                else if (f.material === 'plaster') ctx.fillStyle = this.colors.material_plaster;
+                                else if (f.material === 'metal') ctx.fillStyle = this.colors.material_metal;
+                                else if (f.material === 'glass') ctx.fillStyle = this.colors.material_glass;
+                                else if (f.material === 'wood') ctx.fillStyle = this.colors.material_wood;
+                                else if (f.material === 'stone') ctx.fillStyle = this.colors.material_stone;
+                                // Fallback to subtype
+                                else if (f.subtype === 'apartments' || f.subtype === 'residential' || f.subtype === 'house') {
                                     ctx.fillStyle = this.colors.building_residential;
                                 } else if (f.subtype === 'commercial' || f.subtype === 'office') {
                                     ctx.fillStyle = this.colors.building_commercial;
