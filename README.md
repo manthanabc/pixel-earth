@@ -5,6 +5,8 @@ A performant, real-world scale voxel engine built with **Babylon.js**. MCEarth c
 ![Version](https://img.shields.io/badge/version-1.0.0-blue.svg)
 ![License](https://img.shields.io/badge/license-MIT-green.svg)
 
+**🌐 Live Demo:** [https://manthanabc.github.io/Mcearth/](https://manthanabc.github.io/Mcearth/)
+
 ## ✨ Features
 
 ### 🗺️ Real-World Integration
@@ -102,3 +104,29 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 ## 📄 License
 
 Distributed under the MIT License. See `LICENSE` for more information.
+
+## 🌐 Deployment
+
+This project is deployed to GitHub Pages. To deploy changes:
+
+```bash
+# Build the project
+npm run build
+
+# Switch to gh-pages branch
+git checkout gh-pages
+
+# Copy built files
+cp -r dist/* .
+rm -rf dist
+
+# Commit and push
+git add -A
+git commit -m "Deploy to GitHub Pages"
+git push origin gh-pages
+
+# Switch back to main
+git checkout main
+```
+
+The live site will be available at: [https://manthanabc.github.io/Mcearth/](https://manthanabc.github.io/Mcearth/)
